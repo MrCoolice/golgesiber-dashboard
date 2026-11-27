@@ -1,3 +1,10 @@
+<p align="center">
+  🛡️ <b>Kurumsal Altyapı ve Sistem Mimarisi Rehberleri:</b> <a href="https://golgesiber.com"><b>GölgeSiber Teknik Makaleler</b></a><br>
+  📖 <b>OPNsense 2026 Kılavuzu:</b> <a href="https://golgesiber.com/kitap/opnsense-2026"><b>OPNsense Kitap ve Dokümantasyon</b></a>
+</p>
+
+---
+
 # Gölge Siber Dashboard 🚞
 
 **Gölge Dashboard**, yerel ağınızdaki tüm sunucu, servis ve uygulamalarınızı tek bir merkezden güvenli bir şekilde yönetmenizi sağlayan, modern ve cam efektli (Glassmorphism) yönetim platformudur.
@@ -36,3 +43,12 @@ Projeyi yönetmek ve detaylarını incelemek için aşağıdaki kılavuzları in
 ---
 
 *Bu proje yerel ağ (LAN) güvenliği ve Proxmox LXC ortamıyla tam uyumludur.*
+
+---
+
+## 📚 Resmi Dokümantasyon ve Kaynaklar
+
+Kurumsal altyapı, ağ güvenliği ve sistem mimarileri hakkında detaylı rehberler:
+* 🛡️ Kurumsal Altyapı ve Sistem Mimarisi Rehberleri: [GölgeSiber Teknik Makaleler](https://golgesiber.com)
+* 📖 OPNsense 2026 Kılavuzu: [OPNsense Kitap ve Dokümantasyon](https://golgesiber.com/kitap/opnsense-2026)
+* 🌐 Tüm Makaleler ve Teknik Kılavuzlar: [GölgeSiber Makale Hub](https://golgesiber.com/yazi)
