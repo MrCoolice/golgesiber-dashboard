@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, FileText, Copy, Trash2, Check, Download } from 'lucide-react';
+import { copyText } from '../utils/clipboard';
 
 const QuickNotesDrawer = ({ isOpen, onClose }) => {
   const [notes, setNotes] = useState(() => localStorage.getItem('golge_scratchpad_notes') || '');
@@ -17,10 +18,12 @@ const QuickNotesDrawer = ({ isOpen, onClose }) => {
     localStorage.setItem('golge_scratchpad_notes', val);
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(notes);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    const ok = await copyText(notes);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const handleClear = () => {

@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Network, Search, ExternalLink, Copy, Check, Server, ChevronDown, ChevronUp } from 'lucide-react';
 import { RenderHomelabIcon } from '../utils/homelabIcons';
+import { copyText } from '../utils/clipboard';
 
 const SUBNETS = [
   { id: 'vlan10', name: 'VLAN 10 - MGMT', desc: 'Yönetim, İzleme & Yedekleme', cidr: '10.10.10.0/24', prefix: '10.10.10.', color: '#00E5FF' },
@@ -37,10 +38,12 @@ const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
     return () => { active = false; };
   }, [isOpen]);
 
-  const handleCopy = (ip) => {
-    navigator.clipboard.writeText(ip);
-    setCopiedIp(ip);
-    setTimeout(() => setCopiedIp(null), 1800);
+  const handleCopy = async (ip) => {
+    const ok = await copyText(ip);
+    if (ok) {
+      setCopiedIp(ip);
+      setTimeout(() => setCopiedIp(null), 1800);
+    }
   };
 
   const toggleCollapse = (id) => {

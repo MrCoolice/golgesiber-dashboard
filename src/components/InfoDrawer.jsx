@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ExternalLink, Copy, Check, Terminal, Server, Network, FileText } from 'lucide-react';
 import { RenderHomelabIcon } from '../utils/homelabIcons';
+import { copyText } from '../utils/clipboard';
 
 const InfoDrawer = ({ isOpen, onClose, link, backendUrl }) => {
   const [copiedKey, setCopiedKey] = useState(null);
@@ -15,10 +16,12 @@ const InfoDrawer = ({ isOpen, onClose, link, backendUrl }) => {
 
   if (!isOpen || !link) return null;
 
-  const handleCopy = (text, key) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
+  const handleCopy = async (text, key) => {
+    const ok = await copyText(text);
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+    }
   };
 
   const isHomelabIcon = link.icon && link.icon.startsWith('homelab:');

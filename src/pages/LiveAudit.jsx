@@ -3,6 +3,7 @@ import {
   ShieldCheck, Server, HardDrive, RefreshCw, AlertTriangle,
   CheckCircle2, XCircle, Database, Clock, Cpu, Network, Trash2, Copy, Check, Thermometer
 } from 'lucide-react';
+import { copyText } from '../utils/clipboard';
 
 const LiveAudit = () => {
   const [data, setData] = useState(null);
@@ -114,7 +115,7 @@ const LiveAudit = () => {
   const backups = data?.backups || {};
   const schedules = data?.schedules || [];
 
-  const handleCopyMarkdown = () => {
+  const handleCopyMarkdown = async () => {
     const lines = [
       `# GölgeSiber Canlı Sistem & Yedek Denetim Raporu`,
       `> **Tarih:** ${formatDate(data?.generated_at)} | **PVE:** ${host.pve_version || '-'} | **ZFS:** ${host.zfs_health || '-'}`,
@@ -126,15 +127,17 @@ const LiveAudit = () => {
       ``,
       `## Depolama & Fiziksel Diskler`,
       ...storages.map(s => `- **${s.name}** (${s.type}): ${s.used_gb}/${s.total_gb} GB (%${s.used_pct})`),
-      ...physicalDisks.map(d => `- **${d.name}** (${d.model}, ${d.size}): Sağlık \`${d.health}\`${d.temp_c !== null && d.temp_c !== undefined ? `, ${d.temp_c}°C` : ''}${d.life_left_pct !== null && d.life_left_pct !== undefined ? `, Kalan Ömür %${d.life_left_pct}` : ''}`),
+      ...physicalDisks.map(d => `- **${d.name}** (${d.model}, ${d.size}): Sağlık \`${d.health}\`${d.temp_c !== null && d.temp_c !== undefined ? `, ${d.temp_c}°C` : ''}${d.life_left_pct !== null && d.life_left_pct !== undefined ? `, Kalan Ömür %${d.life_left_pct}` : ''}${d.tbw !== null && d.tbw !== undefined ? `, ${d.tbw} TBW` : ''}`),
       ``,
       `## Yedekleme Özeti`,
       `- **Ölü Yedek:** ${deadBackups.length === 0 ? 'Yok (Temiz)' : deadBackups.map(d => `VMID ${d.vmid}`).join(', ')}`,
       `- **Acil_Kurtarma_120G:** ${(backups.acil_kurtarma || []).length} dosya`
     ];
-    navigator.clipboard.writeText(lines.join('\n'));
-    setCopiedMd(true);
-    setTimeout(() => setCopiedMd(false), 2200);
+    const ok = await copyText(lines.join('\n'));
+    if (ok) {
+      setCopiedMd(true);
+      setTimeout(() => setCopiedMd(false), 2200);
+    }
   };
 
   const totalGuestUpdates = guests.reduce((acc, g) => acc + (g.updates || 0), 0);
@@ -626,6 +629,9 @@ const LiveAudit = () => {
                         )}
                         {d.life_left_pct !== null && d.life_left_pct !== undefined && (
                           <span style={{ color: lifeColor, fontWeight: 700 }}>Ömür %{d.life_left_pct}</span>
+                        )}
+                        {d.tbw !== null && d.tbw !== undefined && (
+                          <span style={{ color: 'var(--text-muted)' }}>{d.tbw} TBW</span>
                         )}
                         <span style={{ color: d.health === 'PASSED' ? 'var(--neon-green)' : 'var(--neon-yellow)' }}>
                           {d.health === 'PASSED' ? '✓ OK' : d.health}

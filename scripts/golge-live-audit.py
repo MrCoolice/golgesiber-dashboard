@@ -257,8 +257,8 @@ for line in sm_out.splitlines()[1:]:
     })
 
 def get_disk_smart(dev_path):
-    """smartctl JSON cikti ile SSD sicaklik, kalan omur (%) ve saglik okur."""
-    info = {"health": "UNKNOWN", "temp_c": None, "life_left_pct": None, "hours": None}
+    """smartctl JSON cikti ile gercek SSD sicaklik, kalan omur (%) ve TBW okur."""
+    info = {"health": "UNKNOWN", "temp_c": None, "life_left_pct": None, "tbw": None, "hours": None}
     rc, out, _ = run(f"smartctl -A -H -j {dev_path} 2>/dev/null", timeout=5)
     if not out:
         return info
@@ -270,19 +270,60 @@ def get_disk_smart(dev_path):
             info["temp_c"] = j["temperature"]["current"]
         if "power_on_time" in j and isinstance(j["power_on_time"].get("hours"), int):
             info["hours"] = j["power_on_time"]["hours"]
-        # NVMe wear
+
+        # 1. NVMe SSD
         nvme_log = j.get("nvme_smart_health_information_log", {})
         if isinstance(nvme_log.get("percentage_used"), int):
             info["life_left_pct"] = max(0, 100 - nvme_log["percentage_used"])
-        # SATA SSD wear attributes (IDs 231, 233, 202, 177)
+        if isinstance(nvme_log.get("data_units_written"), int):
+            info["tbw"] = round((nvme_log["data_units_written"] * 512000) / 1e12, 1)
+
+        # 2. SATA SSD — Oznitelik adina ve kontrolcu tipine gore dogru okuma
+        table = j.get("ata_smart_attributes", {}).get("table", [])
+        by_name = {a.get("name", ""): a for a in table}
+
         if info["life_left_pct"] is None:
-            for attr in j.get("ata_smart_attributes", {}).get("table", []):
-                aid = attr.get("id")
-                if aid in (231, 233, 202, 177):
-                    val = attr.get("value")
-                    if isinstance(val, int) and 0 <= val <= 100:
-                        info["life_left_pct"] = val
-                        break
+            # WD Red SA500 / SanDisk: ID 230 Media_Wearout_Indicator (VALUE = gercek kalan %)
+            if "Media_Wearout_Indicator" in by_name:
+                v = by_name["Media_Wearout_Indicator"].get("value")
+                if isinstance(v, int) and 0 <= v <= 100:
+                    info["life_left_pct"] = v
+            # Corsair Force LE (Phison): ID 231 SSD_Life_Left (RAW_VALUE = gercek kalan %, VALUE sabit 100)
+            elif "SSD_Life_Left" in by_name:
+                a = by_name["SSD_Life_Left"]
+                raw_v = a.get("raw", {}).get("value")
+                norm_v = a.get("value")
+                if isinstance(raw_v, int) and 0 <= raw_v <= 100 and norm_v == 100:
+                    info["life_left_pct"] = raw_v
+                elif isinstance(norm_v, int) and 0 <= norm_v <= 100:
+                    info["life_left_pct"] = norm_v
+            # Intenso / Kingston / Crucial: Remaining_Lifetime_Perc (ID 169) / Percent_Lifetime_Remain (ID 202)
+            else:
+                for key in ("Remaining_Lifetime_Perc", "Percent_Lifetime_Remain", "Wear_Leveling_Count"):
+                    if key in by_name:
+                        v = by_name[key].get("value")
+                        if isinstance(v, int) and 0 <= v <= 100:
+                            info["life_left_pct"] = v
+                            break
+
+        # Toplam yazma (TBW)
+        if info["tbw"] is None:
+            if "NAND_GB_Written_TLC" in by_name:
+                raw_v = by_name["NAND_GB_Written_TLC"].get("raw", {}).get("value")
+                if isinstance(raw_v, int):
+                    info["tbw"] = round(raw_v / 1024, 1)
+            elif "Lifetime_Writes_GiB" in by_name:
+                raw_v = by_name["Lifetime_Writes_GiB"].get("raw", {}).get("value")
+                if isinstance(raw_v, int):
+                    info["tbw"] = round(raw_v / 1024, 1)
+            elif "Host_Writes_GiB" in by_name:
+                raw_v = by_name["Host_Writes_GiB"].get("raw", {}).get("value")
+                if isinstance(raw_v, int):
+                    info["tbw"] = round(raw_v / 1024, 1)
+            elif "Host_Writes_32MiB" in by_name:
+                raw_v = by_name["Host_Writes_32MiB"].get("raw", {}).get("value")
+                if isinstance(raw_v, int):
+                    info["tbw"] = round((raw_v * 32) / 1048576, 2)
     except Exception:
         pass
     return info
