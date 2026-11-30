@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-GölgeSiber Veri Merkezi — Zero-Trust Live Audit Telemetry Collector
-Proxmox VE host (pvenew) üzerinde çalışır, hiçbir API token/şifre paylaşmadan
-canlı JSON raporunu CT 108 (golgesiber-dashboard) içine pct push ile gönderir.
+GölgeSiber Veri Merkezi — %100 Dinamik Zero-Trust Live Audit Telemetry Collector
+Proxmox VE host (pvenew) üzerinde çalışır; VM/LXC IP'leri (QEMU Guest Agent dahil),
+VLAN/DNS, fiziksel diskler, ZFS/Storage, PBS/Acil_Kurtarma yedekleri, ölü yedekler,
+jobs.cfg ve crontab takvimini sıfır sabit veriyle toplayıp CT 108'e pct push ile basar.
 """
 import json
 import os
@@ -25,6 +26,103 @@ def run(cmd, timeout=20):
         return 1, "", str(e)
 
 
+def get_vm_guest_ip(vmid):
+    """QEMU Guest Agent üzerinden çalışan VM'in ilk gerçek IPv4 adresini okur."""
+    rc, out, _ = run(f"qm guest cmd {vmid} network-get-interfaces 2>/dev/null", timeout=5)
+    if rc != 0 or not out:
+        return None
+    try:
+        ifaces = json.loads(out)
+        ips = []
+        for iface in ifaces:
+            if iface.get("name") in ("lo", "lo0"):
+                continue
+            for addr in iface.get("ip-addresses", []):
+                if addr.get("ip-address-type") == "ipv4":
+                    ip = addr.get("ip-address", "")
+                    if ip and not ip.startswith(("127.", "169.254.")):
+                        ips.append(ip)
+        if ips:
+            # LAN/MGMT/iç ağ IP'sini önceliklendir
+            for pref in ("192.168.", "10.10.", "10.20.", "10.30.", "10.40.", "10.50."):
+                for ip in ips:
+                    if ip.startswith(pref):
+                        return ip
+            return ips[0]
+    except Exception:
+        return None
+    return None
+
+
+def parse_dynamic_schedules():
+    """Canlı /etc/pve/jobs.cfg ve crontab -l kayıtlarından otomatik takvim çıkarır."""
+    items = []
+
+    # 1. /etc/pve/jobs.cfg (PBS / vzdump yedekleme görevleri)
+    if os.path.exists("/etc/pve/jobs.cfg"):
+        try:
+            with open("/etc/pve/jobs.cfg", "r", encoding="utf-8") as f:
+                content = f.read()
+            blocks = re.split(r"\n(?=vzdump:)", content.strip())
+            for blk in blocks:
+                if not blk.startswith("vzdump:"):
+                    continue
+                if re.search(r"^\s*enabled\s+0\b", blk, re.M):
+                    continue
+                sched = re.search(r"^\s*schedule\s+(.+)$", blk, re.M)
+                vmids = re.search(r"^\s*vmid\s+(.+)$", blk, re.M)
+                stor = re.search(r"^\s*storage\s+(\S+)", blk, re.M)
+                if sched:
+                    v_str = vmids.group(1).strip() if vmids else "tümü"
+                    s_str = stor.group(1).strip() if stor else "PBS"
+                    items.append({
+                        "name": f"Yedek ({s_str}: {v_str})",
+                        "time": sched.group(1).strip()
+                    })
+        except Exception:
+            pass
+
+    # 2. crontab -l (Uyku otomasyonu & yedek/sağlık scriptleri)
+    _, cron_out, _ = run("crontab -l 2>/dev/null")
+    pct_sleep = {}
+    pbs_events = []
+    for raw in cron_out.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            continue
+        m, h, dom, mon, dow, cmd = parts
+        hhmm = f"{h.zfill(2)}:{m.zfill(2)}" if h.isdigit() and m.isdigit() else f"{m} {h}"
+        dow_lbl = "" if dow == "*" else f" (gün:{dow})"
+
+        m_pct = re.search(r"pct\s+(shutdown|start)\s+(\d+)", cmd)
+        if m_pct:
+            act, cid = m_pct.group(1), m_pct.group(2)
+            pct_sleep.setdefault(cid, {})[act] = hhmm
+        elif "pbs-power-scheduler" in cmd:
+            act = "Aç" if "start" in cmd else "Uyut"
+            pbs_events.append(f"{act} {hhmm}{dow_lbl}")
+        elif "pve-hybrid-backup" in cmd:
+            items.append({"name": "PVE Hibrit Host Yedek", "time": f"Her gün {hhmm}"})
+        elif "offline-disaster-backup" in cmd:
+            items.append({"name": "Offline DR (Acil_Kurtarma)", "time": f"{hhmm}{dow_lbl}"})
+        elif "daily-health-check" in cmd:
+            items.append({"name": "Sabah Sağlık Brifingi", "time": f"Her gün {hhmm}"})
+        elif "crowdsec-daily-report" in cmd:
+            items.append({"name": "CrowdSec Güvenlik Özeti", "time": f"Her gün {hhmm}"})
+
+    for cid, acts in sorted(pct_sleep.items(), key=lambda x: int(x[0])):
+        t_str = f"{acts.get('shutdown', '?')} - {acts.get('start', '?')}"
+        items.append({"name": f"CT {cid} Gece Uykusu", "time": t_str})
+
+    if pbs_events:
+        items.append({"name": "PBS (VM 102) Güç Takvimi", "time": " · ".join(pbs_events)})
+
+    return items
+
+
 prev = {}
 if os.path.exists(CACHE_FILE):
     try:
@@ -32,6 +130,8 @@ if os.path.exists(CACHE_FILE):
             prev = json.load(f)
     except Exception:
         prev = {}
+
+prev_ips = {str(g.get("id")): g.get("ip") for g in prev.get("guests", []) if g.get("ip") and g.get("ip") != "-"}
 
 # 1. Host Bilgisi
 _, kernel, _ = run("uname -r")
@@ -54,7 +154,7 @@ if REFRESH_APT and rc == 0:
     rc_u, _, _ = run("ssh -o ConnectTimeout=3 -o BatchMode=yes root@192.168.1.5 'opnsense-update -c' 2>/dev/null", timeout=15)
     opn_update_avail = (rc_u == 0)
 
-# 3. VM & LXC Envanteri
+# 3. VM & LXC Envanteri (%100 Dinamik)
 guests = []
 live_ids = set()
 
@@ -69,17 +169,21 @@ for line in qm_out.splitlines()[1:]:
     cores = re.search(r"^cores:\s*(\d+)", cfg, re.M)
     mem = re.search(r"^memory:\s*(\d+)", cfg, re.M)
     onboot = re.search(r"^onboot:\s*(\d+)", cfg, re.M)
-    disk = re.search(r"^(?:scsi0|virtio0):\s*([^:,]+):.*size=([^,\s]+)", cfg, re.M)
+    disk = re.search(r"^(?:scsi0|virtio0|sata0|ide0):\s*([^:,]+):.*size=([^,\s]+)", cfg, re.M)
     net = re.search(r"^net0:\s*(.+)$", cfg, re.M)
     vlan = "LAN/Trunk"
     if net:
         t = re.search(r"tag=(\d+)", net.group(1))
         if t:
             vlan = f"VLAN {t.group(1)}"
-    ip_map = {"101": "192.168.1.5 (GW)", "102": "10.10.10.102", "112": "192.168.1.x"}
+
+    live_ip = get_vm_guest_ip(vmid) if status == "running" else None
+    fallback_ips = {"101": "192.168.1.5", "102": "10.10.10.102"}
+    ip_val = live_ip or prev_ips.get(vmid) or fallback_ips.get(vmid, "-")
+
     guests.append({
         "id": int(vmid), "type": "VM", "name": name, "status": status,
-        "vlan": vlan, "ip": ip_map.get(vmid, "-"), "dns": "-",
+        "vlan": vlan, "ip": ip_val, "dns": "-",
         "cores": int(cores.group(1)) if cores else 0,
         "memory_mb": int(mem.group(1)) if mem else 0,
         "disk": disk.group(2) if disk else "-",
@@ -136,7 +240,7 @@ for line in pct_out.splitlines()[1:]:
 
 guests.sort(key=lambda x: x["id"])
 
-# 4. Depolama & ZFS
+# 4. Depolama, Fiziksel Diskler & ZFS
 _, zfs_health, _ = run("zpool status -x")
 storages = []
 _, sm_out, _ = run("pvesm status")
@@ -151,6 +255,21 @@ for line in sm_out.splitlines()[1:]:
         "name": p[0], "type": p[1], "status": p[2],
         "total_gb": total_gb, "used_gb": used_gb, "used_pct": pct
     })
+
+physical_disks = []
+rc_d, lsblk_out, _ = run("lsblk -d -J -o NAME,SIZE,MODEL,TRAN 2>/dev/null")
+if rc_d == 0 and lsblk_out:
+    try:
+        for dev in json.loads(lsblk_out).get("blockdevices", []):
+            if dev.get("name", "").startswith(("sd", "nvme")):
+                physical_disks.append({
+                    "name": f"/dev/{dev.get('name')}",
+                    "size": dev.get("size", "-"),
+                    "model": (dev.get("model") or "-").strip(),
+                    "tran": dev.get("tran") or "-"
+                })
+    except Exception:
+        pass
 
 # 5. Yedekleme & Ölü Yedek Dedektörü
 pbs_running = any(g["id"] == 102 and g["status"] == "running" for g in guests)
@@ -210,25 +329,18 @@ data = {
     },
     "guests": guests,
     "storages": storages,
+    "physical_disks": physical_disks,
     "backups": {
         "pbs_online": pbs_running,
         "pbs_groups": pbs_summary,
         "acil_kurtarma": acil_list,
         "dead_backups": dead_backups
     },
-    "schedules": [
-        {"name": "PBS Akilli Uyku", "time": "20:00 - 09:55 (00:35-01:15 / Paz 02:45 acik)"},
-        {"name": "OnlyOffice (CT 100) Uyku", "time": "00:00 - 08:30"},
-        {"name": "Nextcloud (CT 117) Uyku", "time": "01:30 - 09:45"},
-        {"name": "Gunluk PBS (101, 117)", "time": "Her gun 00:40"},
-        {"name": "PVE Hibrit Host Yedek", "time": "Her gun 01:05"},
-        {"name": "Web/Dev PBS (6 CT)", "time": "Pzt-Cmt 10/13/16/19:00"},
-        {"name": "Pazar Altyapi & Offline DR", "time": "Paz 01:00 (PBS) & 02:30 (Acil_Kurtarma)"}
-    ]
+    "schedules": parse_dynamic_schedules()
 }
 
 with open(CACHE_FILE, "w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
 
 run(f"pct push {TARGET_CT} {CACHE_FILE} {TARGET_PATH}", timeout=15)
-print(f"OK: {len(guests)} guest, {len(storages)} storage, {len(dead_backups)} dead backup -> CT {TARGET_CT}")
+print(f"OK: {len(guests)} guest, {len(storages)} storage, {len(physical_disks)} disk, {len(dead_backups)} dead backup -> CT {TARGET_CT}")
