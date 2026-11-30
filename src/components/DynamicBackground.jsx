@@ -1,5 +1,3 @@
-import React from 'react';
-
 const DynamicBackground = ({ preferences = {} }) => {
   if (preferences.dynamicBackground === false) {
     return null;

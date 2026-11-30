@@ -44,14 +44,81 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
-app.use(express.json());
+// Login endpoint'i için sıkı brute-force koruması
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  message: { error: 'Çok fazla başarısız giriş denemesi. 15 dakika sonra tekrar deneyin.' }
+});
+
+app.use(express.json({ limit: '2mb' }));
+
+// Güvenli kullanıcı adı & SSRF doğrulama yardımcıları
+const USERNAME_REGEX = /^[a-zA-Z0-9_-]{3,32}$/;
+const isValidUsername = (u) => typeof u === 'string' && USERNAME_REGEX.test(u);
+
+const hashPassword = (password) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+};
+
+const verifyPassword = (password, storedHash) => {
+  if (typeof password !== 'string' || typeof storedHash !== 'string') return { ok: false, needsUpgrade: false };
+  if (storedHash.startsWith('scrypt:')) {
+    const parts = storedHash.split(':');
+    if (parts.length !== 3) return { ok: false, needsUpgrade: false };
+    const [, salt, keyHex] = parts;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== keyBuf.length) return { ok: false, needsUpgrade: false };
+    return { ok: crypto.timingSafeEqual(derived, keyBuf), needsUpgrade: false };
+  }
+  // Eski SHA-256 kayıtları için geriye dönük uyumluluk + ilk girişte otomatik scrypt göçü
+  const legacyHash = crypto.createHash('sha256').update(password).digest('hex');
+  const a = Buffer.from(legacyHash, 'utf8');
+  const b = Buffer.from(storedHash, 'utf8');
+  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  return { ok, needsUpgrade: ok };
+};
+
+const isSafePublicHttpUrl = (rawUrl) => {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host === '0.0.0.0'
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const USERS_FILE = path.join(__dirname, 'data', 'users.json');
 
 const getLinksFile = () => path.join(__dirname, 'data', 'links.json');
-const getPreferencesFile = (username) => path.join(__dirname, 'data', `preferences_${username}.json`);
+const getPreferencesFile = (username) => {
+  const safe = isValidUsername(username) ? username : 'invalid';
+  return path.join(__dirname, 'data', `preferences_${safe}.json`);
+};
 const getTagsFile = () => path.join(__dirname, 'data', 'tags.json');
-const getHeatmapFile = (username) => path.join(__dirname, 'data', `heatmap_${username}.json`);
+const getHeatmapFile = (username) => {
+  const safe = isValidUsername(username) ? username : 'invalid';
+  return path.join(__dirname, 'data', `heatmap_${safe}.json`);
+};
 const ICONS_DIR = path.join(__dirname, 'public', 'icons');
 
 // Ensure directories exist
@@ -77,15 +144,29 @@ if (fs.existsSync(adminTags) && !fs.existsSync(globalTags)) {
 // Serve static icons
 app.use('/icons', express.static(ICONS_DIR));
 
-// Setup Multer for manual uploads
+// Setup Multer for manual uploads (Strict image whitelist + 2MB limit)
+const ALLOWED_ICON_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const ALLOWED_ICON_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, ICONS_DIR),
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.png';
-    cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + ext);
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const ext = ALLOWED_ICON_EXTS.has(rawExt) ? rawExt : '.png';
+    cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
   }
 });
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (ALLOWED_ICON_EXTS.has(ext) && ALLOWED_ICON_MIMES.has(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Yalnızca PNG, JPG veya WEBP görsellerine izin verilir (maks. 2 MB).'));
+    }
+  }
+});
 
 // Auth Middleware
 const authenticateToken = (req, res, next) => {
@@ -102,7 +183,7 @@ const authenticateToken = (req, res, next) => {
 // Get/Init Users
 const getUsers = () => {
   if (!fs.existsSync(USERS_FILE)) {
-    const defaultHash = crypto.createHash('sha256').update('admin123').digest('hex');
+    const defaultHash = hashPassword(process.env.INITIAL_ADMIN_PASSWORD || 'admin123');
     const defaultUsers = [{ username: 'admin', passwordHash: defaultHash, role: 'admin' }];
     fs.writeFileSync(USERS_FILE, JSON.stringify(defaultUsers, null, 2));
     return defaultUsers;
@@ -110,30 +191,44 @@ const getUsers = () => {
   return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
 };
 
-// Login Endpoint
-app.post('/api/login', (req, res) => {
-  const { username, password } = req.body;
-  const users = getUsers();
-  const passwordHash = crypto.createHash('sha256').update(password).digest('hex');
-  const user = users.find(u => u.username === username && u.passwordHash === passwordHash);
-  if (user) {
-    const token = jwt.sign({ username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
-    res.json({ token, username: user.username, role: user.role });
-  } else {
-    res.status(401).json({ error: 'Hatalı kullanıcı adı veya şifre' });
+// Login Endpoint (Brute-force korumalı + scrypt otomatik göç)
+app.post('/api/login', loginLimiter, (req, res) => {
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ error: 'Kullanıcı adı ve şifre gerekli' });
   }
+  const users = getUsers();
+  const userIndex = users.findIndex(u => u.username === username);
+  if (userIndex !== -1) {
+    const user = users[userIndex];
+    const check = verifyPassword(password, user.passwordHash);
+    if (check.ok) {
+      if (check.needsUpgrade) {
+        users[userIndex].passwordHash = hashPassword(password);
+        fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
+      }
+      const token = jwt.sign({ username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+      return res.json({ token, username: user.username, role: user.role });
+    }
+  }
+  res.status(401).json({ error: 'Hatalı kullanıcı adı veya şifre' });
 });
 
 // Create User Endpoint (Admin Only)
 app.post('/api/users', authenticateToken, (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Sadece admin yetkilidir.' });
-  const { newUsername, newPassword, role } = req.body;
-  if (!newUsername || !newPassword) return res.status(400).json({ error: 'Kullanıcı adı ve şifre gerekli.' });
+  const { newUsername, newPassword, role } = req.body || {};
+  if (!isValidUsername(newUsername)) {
+    return res.status(400).json({ error: 'Kullanıcı adı 3-32 karakter ve yalnızca harf, rakam, _, - içerebilir.' });
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Şifre en az 6 karakter olmalıdır.' });
+  }
   
   const users = getUsers();
   if (users.find(u => u.username === newUsername)) return res.status(400).json({ error: 'Kullanıcı adı zaten var.' });
   
-  const passwordHash = crypto.createHash('sha256').update(newPassword).digest('hex');
+  const passwordHash = hashPassword(newPassword);
   const userRole = role === 'admin' ? 'admin' : 'user';
   users.push({ username: newUsername, passwordHash, role: userRole });
   fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
@@ -148,8 +243,10 @@ app.post('/api/users', authenticateToken, (req, res) => {
 // Update User Endpoint (Admin Only)
 app.put('/api/users', authenticateToken, (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Sadece admin yetkilidir.' });
-  const { oldUsername, newUsername, newPassword, role } = req.body;
-  if (!oldUsername || !newUsername) return res.status(400).json({ error: 'Gerekli alanlar eksik.' });
+  const { oldUsername, newUsername, newPassword, role } = req.body || {};
+  if (!isValidUsername(oldUsername) || !isValidUsername(newUsername)) {
+    return res.status(400).json({ error: 'Geçersiz kullanıcı adı formatı.' });
+  }
   
   const users = getUsers();
   const userIndex = users.findIndex(u => u.username === oldUsername);
@@ -164,7 +261,7 @@ app.put('/api/users', authenticateToken, (req, res) => {
     users[userIndex].role = role === 'admin' ? 'admin' : 'user';
   }
   if (newPassword) {
-    users[userIndex].passwordHash = crypto.createHash('sha256').update(newPassword).digest('hex');
+    users[userIndex].passwordHash = hashPassword(newPassword);
   }
   fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
   
@@ -186,6 +283,7 @@ app.put('/api/users', authenticateToken, (req, res) => {
 app.delete('/api/users/:username', authenticateToken, (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Sadece admin yetkilidir.' });
   const username = req.params.username;
+  if (!isValidUsername(username)) return res.status(400).json({ error: 'Geçersiz kullanıcı adı.' });
   if (username === 'admin') return res.status(400).json({ error: 'Admin hesabı silinemez.' });
   
   let users = getUsers();
@@ -208,10 +306,14 @@ app.get('/api/users', authenticateToken, (req, res) => {
   res.json(users);
 });
 
-// Manual File Upload Endpoint
-app.post('/api/upload', authenticateToken, upload.single('icon'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-  res.json({ url: `/icons/${req.file.filename}` });
+// Manual File Upload Endpoint (Admin Only + Safe Image Filter)
+app.post('/api/upload', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Sadece admin dosya yükleyebilir.' });
+  upload.single('icon')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'Dosya yükleme hatası' });
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    res.json({ url: `/icons/${req.file.filename}` });
+  });
 });
 
 // Auto Fetch Icon Endpoint
@@ -319,10 +421,10 @@ app.get('/api/widgets/rss', authenticateToken, async (req, res) => {
       }
     }
     
-    const feeds = customFeeds.length > 0 ? customFeeds : [
+    const feeds = (customFeeds.length > 0 ? customFeeds : [
       'https://siberbulten.com/feed/',
       'https://www.megabayt.com/rss/categorynews/siber-guvenlik'
-    ];
+    ]).filter(isSafePublicHttpUrl);
     
     let allItems = [];
     for (const url of feeds) {
@@ -353,7 +455,7 @@ app.get('/api/widgets/rss', authenticateToken, async (req, res) => {
 let cachedWan = {
   online: true,
   publicIp: null,
-  gateway: '10.50.50.1',
+  gateway: '192.168.1.5',
   lastCheck: 0
 };
 
@@ -419,13 +521,14 @@ app.get('/api/matomo-stats', authenticateToken, async (req, res) => {
     if (fs.existsSync(pFile)) {
       prefs = JSON.parse(fs.readFileSync(pFile, 'utf8'));
     }
-    let matomoUrl = (prefs.matomoUrl || process.env.MATOMO_URL || 'http://10.30.30.106').replace(/\/+$/, '');
+    const allowCustomMatomo = req.user.role === 'admin';
+    let matomoUrl = ((allowCustomMatomo && prefs.matomoUrl) || process.env.MATOMO_URL || 'http://10.30.30.106').replace(/\/+$/, '');
     // If set to external domain, route directly via internal IP to bypass NAT reflection issues
     if (matomoUrl.includes('matomo.golgesiber.com')) {
       matomoUrl = 'http://10.30.30.106';
     }
 
-    const matomoToken = prefs.matomoToken || process.env.MATOMO_TOKEN;
+    const matomoToken = (allowCustomMatomo && prefs.matomoToken) || process.env.MATOMO_TOKEN;
     const defaultSiteId = Number(prefs.matomoSiteId) || 4;
 
     if (!matomoToken) {

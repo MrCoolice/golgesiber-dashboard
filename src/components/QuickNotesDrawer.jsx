@@ -1,15 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, FileText, Copy, Trash2, Check, Download, Terminal, Plus, ShieldAlert } from 'lucide-react';
+import { X, FileText, Copy, Trash2, Check, Download } from 'lucide-react';
 
 const QuickNotesDrawer = ({ isOpen, onClose }) => {
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(() => localStorage.getItem('golge_scratchpad_notes') || '');
   const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem('golge_scratchpad_notes');
-    if (saved) setNotes(saved);
-  }, []);
 
   useEffect(() => {
     // Notify window that a drawer is open so other floating widgets can hide

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -63,8 +63,6 @@ const SortableLinkCard = ({
   const borderStyle = `1px solid ${hasCustomColour ? `${accentColour}40` : 'var(--border-cyan)'}`;
   const defaultShadow = `0 4px 20px rgba(0, 0, 0, 0.5), inset 0 0 15px ${accentColour}0a`;
   const hoverShadow = `0 8px 30px rgba(0, 0, 0, 0.7), 0 0 20px ${accentColour}45, inset 0 0 20px ${accentColour}12`;
-
-  const isMatomoCard = link.title && link.title.toLowerCase().includes('matomo');
 
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
@@ -289,10 +287,10 @@ const SortableLinkCard = ({
                   const title = (link.title || '').toLowerCase();
                   const rawUrl = (link.url || '').toLowerCase();
 
-                  let cleanHost = '';
+                  let cleanHost;
                   try {
                     cleanHost = new URL((rawUrl.startsWith('http') ? rawUrl : 'http://' + rawUrl)).hostname.toLowerCase();
-                  } catch (e) {
+                  } catch {
                     cleanHost = rawUrl;
                   }
 
@@ -458,7 +456,7 @@ const Home = () => {
       try {
         const win = window.open(targetUrl, '_blank', 'noopener,noreferrer');
         if (!win && idx > 0) blocked = true;
-      } catch (e) {
+      } catch {
         blocked = true;
       }
       pingHeatmap(link.id);

@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Network, Search, ExternalLink, Copy, Check, Server, ChevronDown, ChevronUp, Shield, Hash } from 'lucide-react';
+import { X, Network, Search, ExternalLink, Copy, Check, Server, ChevronDown, ChevronUp } from 'lucide-react';
 import { RenderHomelabIcon } from '../utils/homelabIcons';
 
 const SUBNETS = [

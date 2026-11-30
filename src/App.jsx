@@ -1,16 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { Terminal, Hexagon, Settings, LogOut, Network, FileText, ShieldCheck } from 'lucide-react';
 import Home from './pages/Home';
-import Admin from './pages/Admin';
 import Login from './pages/Login';
-import LiveAudit from './pages/LiveAudit';
 import SpotlightSearch from './components/SpotlightSearch';
 import DynamicBackground from './components/DynamicBackground';
 import CyberStatusBadge from './components/CyberStatusBadge';
 import QuickNotesDrawer from './components/QuickNotesDrawer';
 import MiniIpamModal from './components/MiniIpamModal';
 import './index.css';
+
+const Admin = lazy(() => import('./pages/Admin'));
+const LiveAudit = lazy(() => import('./pages/LiveAudit'));
 
 const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
   const location = useLocation();
@@ -154,7 +155,19 @@ const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
 };
 
 const App = () => {
-  const [auth, setAuth] = useState(null);
+  const [auth, setAuth] = useState(() => {
+    const token = localStorage.getItem('golgeToken');
+    const userStr = localStorage.getItem('golgeUser');
+    if (token && userStr) {
+      try {
+        return { token, user: JSON.parse(userStr) };
+      } catch {
+        localStorage.removeItem('golgeToken');
+        localStorage.removeItem('golgeUser');
+      }
+    }
+    return null;
+  });
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [isIpamOpen, setIsIpamOpen] = useState(false);
   const [isQuickNotesOpen, setIsQuickNotesOpen] = useState(false);
@@ -168,37 +181,29 @@ const App = () => {
   }
 
   useEffect(() => {
-    const token = localStorage.getItem('golgeToken');
-    const userStr = localStorage.getItem('golgeUser');
-    if (token && userStr) {
-      try { 
-        setAuth({ token, user: JSON.parse(userStr) }); 
-        const backendUrl = `http://${window.location.hostname}:3001`;
-        
-        // Fetch preferences and links for global components
-        fetch(`${backendUrl}/api/preferences`, { headers: { 'Authorization': `Bearer ${token}` }})
-          .then(res => {
-            if (!res.ok) throw new Error('Token geçersiz');
-            return res.json();
-          })
-          .then(data => {
-            if (data && !data.error) setPreferences(prev => ({ ...prev, ...data }));
-          }).catch(() => { handleLogout(); });
-          
-        fetch(`${backendUrl}/api/links`, { headers: { 'Authorization': `Bearer ${token}` }})
-          .then(res => {
-            if (!res.ok) throw new Error('Token geçersiz');
-            return res.json();
-          })
-          .then(data => {
-            if (Array.isArray(data)) setLinks(data);
-          }).catch(() => { handleLogout(); });
-          
-      } catch (e) {
-        handleLogout();
-      }
-    }
-  }, []);
+    if (!auth?.token) return;
+    const token = auth.token;
+    const backendUrl = `http://${window.location.hostname}:3001`;
+    
+    // Fetch preferences and links for global components
+    fetch(`${backendUrl}/api/preferences`, { headers: { 'Authorization': `Bearer ${token}` }})
+      .then(res => {
+        if (!res.ok) throw new Error('Token geçersiz');
+        return res.json();
+      })
+      .then(data => {
+        if (data && !data.error) setPreferences(prev => ({ ...prev, ...data }));
+      }).catch(() => { handleLogout(); });
+      
+    fetch(`${backendUrl}/api/links`, { headers: { 'Authorization': `Bearer ${token}` }})
+      .then(res => {
+        if (!res.ok) throw new Error('Token geçersiz');
+        return res.json();
+      })
+      .then(data => {
+        if (Array.isArray(data)) setLinks(data);
+      }).catch(() => { handleLogout(); });
+  }, [auth?.token]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -245,13 +250,15 @@ const App = () => {
           onOpenQuickNotes={() => setIsQuickNotesOpen(true)}
         />
         <div className="main-content" style={{ marginLeft: '80px', flex: 1, padding: '20px' }}>
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/audit" element={<LiveAudit />} />
-            {auth.user.role === 'admin' && (
-              <Route path="/admin" element={<Admin />} />
-            )}
-          </Routes>
+          <Suspense fallback={<div className="font-mono" style={{ padding: '40px', textAlign: 'center', color: 'var(--neon-cyan)' }}>Modül yükleniyor...</div>}>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/audit" element={<LiveAudit />} />
+              {auth.user.role === 'admin' && (
+                <Route path="/admin" element={<Admin />} />
+              )}
+            </Routes>
+          </Suspense>
         </div>
       </div>
     </Router>

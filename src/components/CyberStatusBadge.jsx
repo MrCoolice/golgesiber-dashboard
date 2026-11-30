@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { ShieldCheck, Globe, Wifi } from 'lucide-react';
 
 const CyberStatusBadge = ({ linksCount = 0 }) => {

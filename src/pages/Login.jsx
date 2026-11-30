@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 
 const Login = ({ onLogin }) => {
@@ -22,7 +22,7 @@ const Login = ({ onLogin }) => {
       } else {
         setError(data.error || 'Giriş başarısız');
       }
-    } catch (err) {
+    } catch {
       setError('Sunucu bağlantı hatası');
     }
   };

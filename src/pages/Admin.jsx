@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { HOMELAB_ICONS, RenderHomelabIcon, matchHomelabIcon } from '../utils/homelabIcons';
 
 const Admin = () => {
@@ -9,7 +9,14 @@ const Admin = () => {
   const [usersList, setUsersList] = useState([]);
   const [newUserForm, setNewUserForm] = useState({ username: '', password: '', role: 'user' });
   const [userEditOldUsername, setUserEditOldUsername] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdmin] = useState(() => {
+    try {
+      const userStr = localStorage.getItem('golgeUser');
+      return userStr ? JSON.parse(userStr).role === 'admin' : false;
+    } catch {
+      return false;
+    }
+  });
   const [lastShared, setLastShared] = useState(null);
   const [heatmap, setHeatmap] = useState({});
   const [heatmapFilter, setHeatmapFilter] = useState('all');
@@ -54,49 +61,42 @@ const Admin = () => {
   const apiUrl = `http://${window.location.hostname}:3001/api`;
   const backendUrl = `http://${window.location.hostname}:3001`;
 
-  useEffect(() => {
-    fetch(`${apiUrl}/links`).then(r => r.json()).then(setLinks).catch(e => console.error(e));
-    fetch(`${apiUrl}/tags`).then(r => r.json()).then(setTags).catch(e => console.error(e));
-    
-    try {
-      const token = localStorage.getItem('golgeToken');
-      if (token) {
-        fetch(`${apiUrl}/heatmap`, { headers: { 'Authorization': `Bearer ${token}` } })
-          .then(r => r.json()).then(setHeatmap).catch(e => console.error(e));
+  const fetchUsers = useCallback(() => {
+    fetch(`${apiUrl}/users`).then(r => r.json()).then(data => {
+      if (Array.isArray(data)) setUsersList(data);
+    }).catch(err => console.error(err));
+  }, [apiUrl]);
 
-        fetch(`${apiUrl}/preferences`, { headers: { 'Authorization': `Bearer ${token}` } })
-          .then(r => r.json())
-          .then(prefs => {
-            if (prefs) {
-              setMatomoSettings({
-                matomoUrl: prefs.matomoUrl || 'https://matomo.golgesiber.com',
-                matomoSiteId: prefs.matomoSiteId || 1,
-                matomoToken: prefs.matomoToken || ''
-              });
-            }
-          }).catch(console.error);
-      }
-      
-      const userStr = localStorage.getItem('golgeUser');
-      if (userStr) {
-        const user = JSON.parse(userStr);
-        if (user.role === 'admin') {
-          setIsAdmin(true);
-          fetchUsers();
-        }
-      }
-    } catch(e) {}
+  useEffect(() => {
+    fetch(`${apiUrl}/links`).then(r => r.json()).then(setLinks).catch(err => console.error(err));
+    fetch(`${apiUrl}/tags`).then(r => r.json()).then(setTags).catch(err => console.error(err));
+    
+    const token = localStorage.getItem('golgeToken');
+    if (token) {
+      fetch(`${apiUrl}/heatmap`, { headers: { 'Authorization': `Bearer ${token}` } })
+        .then(r => r.json()).then(setHeatmap).catch(err => console.error(err));
+
+      fetch(`${apiUrl}/preferences`, { headers: { 'Authorization': `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(prefs => {
+          if (prefs) {
+            setMatomoSettings({
+              matomoUrl: prefs.matomoUrl || 'https://matomo.golgesiber.com',
+              matomoSiteId: prefs.matomoSiteId || 1,
+              matomoToken: prefs.matomoToken || ''
+            });
+          }
+        }).catch(console.error);
+    }
+
+    if (isAdmin) {
+      fetchUsers();
+    }
 
     return () => {
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
-  }, []);
-
-  const fetchUsers = () => {
-    fetch(`${apiUrl}/users`).then(r => r.json()).then(data => {
-      if (Array.isArray(data)) setUsersList(data);
-    }).catch(e => console.error(e));
-  };
+  }, [apiUrl, isAdmin, fetchUsers]);
 
   const saveLinks = (newLinks) => {
     fetch(`${apiUrl}/links`, { 
@@ -943,7 +943,7 @@ const Admin = () => {
                         }
                       });
                     }
-                  } catch (e) {
+                  } catch {
                     showToast("Geçersiz JSON dosyası!", 'error');
                   }
                 };

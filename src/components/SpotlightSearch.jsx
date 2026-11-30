@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search } from 'lucide-react';
 import { RenderHomelabIcon, matchHomelabIcon } from '../utils/homelabIcons';
 
-const SpotlightSearch = ({ isOpen, onClose, links = [], theme = 'dark' }) => {
+const SpotlightSearch = ({ isOpen, onClose, links = [] }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef(null);
@@ -19,14 +19,16 @@ const SpotlightSearch = ({ isOpen, onClose, links = [], theme = 'dark' }) => {
   }).slice(0, 8);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    const t = setTimeout(() => {
       setQuery('');
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 80);
-    }
+      inputRef.current?.focus();
+    }, 60);
+    return () => clearTimeout(t);
   }, [isOpen]);
 
-  const pingHeatmapAndOpen = (selectedLink) => {
+  const pingHeatmapAndOpen = useCallback((selectedLink) => {
     if (!selectedLink) return;
     const token = localStorage.getItem('golgeToken');
     const backendUrl = `http://${window.location.hostname}:3001`;
@@ -46,7 +48,7 @@ const SpotlightSearch = ({ isOpen, onClose, links = [], theme = 'dark' }) => {
       
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
     onClose();
-  };
+  }, [onClose]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -70,7 +72,7 @@ const SpotlightSearch = ({ isOpen, onClose, links = [], theme = 'dark' }) => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, filteredLinks, selectedIndex, onClose]);
+  }, [isOpen, filteredLinks, selectedIndex, onClose, pingHeatmapAndOpen]);
 
   if (!isOpen) return null;
 

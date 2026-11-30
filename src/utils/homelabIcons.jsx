@@ -1,4 +1,5 @@
-import React from 'react';
+/* eslint-disable react-refresh/only-export-components */
+// Homelab SVG icon registry & renderer
 
 // High-quality, clean SVG icons for top homelab and infrastructure services
 export const HOMELAB_ICONS = {

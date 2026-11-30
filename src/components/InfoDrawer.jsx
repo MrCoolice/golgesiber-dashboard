@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ExternalLink, Copy, Check, Terminal, Server, Network, FileText, Hash, Globe } from 'lucide-react';
+import { X, ExternalLink, Copy, Check, Terminal, Server, Network, FileText } from 'lucide-react';
 import { RenderHomelabIcon } from '../utils/homelabIcons';
 
 const InfoDrawer = ({ isOpen, onClose, link, backendUrl }) => {
