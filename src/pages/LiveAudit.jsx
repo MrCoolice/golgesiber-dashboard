@@ -334,6 +334,117 @@ const LiveAudit = () => {
         </div>
       </div>
 
+      {/* Canlı İnteraktif VLAN Topoloji Haritası (Otomatik Üretilir) */}
+      <div className="glass-panel" style={{ marginBottom: '22px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+          <h2 style={{ margin: 0, fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--neon-cyan)' }}>
+            <Network size={20} /> Canlı VLAN Ağ Topolojisi (Otomatik Keşif)
+          </h2>
+          <span className="font-mono" style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            OPNsense Gateway (192.168.1.5) ➔ {Object.keys(guests.reduce((a, g) => ({ ...a, [g.vlan]: true }), {})).length} Ağ Segmenti
+          </span>
+        </div>
+
+        {/* Kök Ağ Geçidi Düğümü */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '16px' }}>
+          <div style={{
+            padding: '10px 20px',
+            borderRadius: '10px',
+            background: 'rgba(0, 229, 200, 0.08)',
+            border: '1px solid var(--border-cyan)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '10px'
+          }}>
+            <span className="animate-pulse" style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--neon-green)' }} />
+            <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>OPNsense Çekirdek Firewall</span>
+            <span className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--neon-cyan)' }}>192.168.1.5 · {opnsense.version !== 'Bilinmiyor' ? opnsense.version : 'VM 101'}</span>
+          </div>
+          <div style={{ width: '1px', height: '18px', background: 'var(--border-cyan)' }} />
+        </div>
+
+        {/* VLAN Kolonları */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '12px' }}>
+          {(() => {
+            const vlanMeta = {
+              'VLAN 10': { label: 'VLAN 10 · MGMT', color: '#00e5c8', cidr: '10.10.10.0/24' },
+              'VLAN 20': { label: 'VLAN 20 · WEB / DMZ', color: '#10b981', cidr: '10.20.20.0/24' },
+              'VLAN 30': { label: 'VLAN 30 · CLOUD', color: '#3b82f6', cidr: '10.30.30.0/24' },
+              'VLAN 40': { label: 'VLAN 40 · SEC / DNS', color: '#a855f7', cidr: '10.40.40.0/24' },
+              'LAN/Trunk': { label: 'LAN / TRUNK', color: '#f59e0b', cidr: '192.168.1.0/24' }
+            };
+            const grouped = guests.reduce((acc, g) => {
+              const key = g.vlan || 'Diğer';
+              if (!acc[key]) acc[key] = [];
+              acc[key].push(g);
+              return acc;
+            }, {});
+
+            return Object.entries(grouped).map(([vKey, items]) => {
+              const meta = vlanMeta[vKey] || { label: vKey, color: '#94a3b8', cidr: '-' };
+              return (
+                <div key={vKey} style={{
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-subtle)',
+                  borderTop: `2px solid ${meta.color}`,
+                  background: 'rgba(255,255,255,0.02)',
+                  padding: '12px'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <span style={{ fontWeight: 700, fontSize: '0.82rem', color: meta.color }}>{meta.label}</span>
+                    <span className="font-mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{meta.cidr}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {items.map(g => {
+                      const isRun = g.status === 'running';
+                      const canOpen = g.ip && g.ip !== '-' && !g.ip.includes('.x');
+                      const cleanIp = canOpen ? g.ip.split(' ')[0] : null;
+                      return (
+                        <a
+                          key={g.id}
+                          href={cleanIp ? `http://${cleanIp}` : undefined}
+                          target={cleanIp ? '_blank' : undefined}
+                          rel="noopener noreferrer"
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            background: 'rgba(0,0,0,0.28)',
+                            border: '1px solid rgba(255,255,255,0.05)',
+                            textDecoration: 'none',
+                            color: 'inherit',
+                            fontSize: '0.78rem'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                            <span style={{
+                              width: '7px',
+                              height: '7px',
+                              borderRadius: '50%',
+                              flexShrink: 0,
+                              background: isRun ? 'var(--neon-green)' : 'var(--neon-red)'
+                            }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                              {g.name}
+                            </span>
+                          </div>
+                          <span className="font-mono" style={{ fontSize: '0.72rem', color: g.updates > 0 ? 'var(--neon-yellow)' : 'var(--text-muted)', flexShrink: 0 }}>
+                            {cleanIp || `${g.type} ${g.id}`}
+                          </span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            });
+          })()}
+        </div>
+      </div>
+
       {/* Canlı VM & LXC Envanter Tablosu */}
       <div className="glass-panel" style={{ marginBottom: '22px' }}>
         <div style={{

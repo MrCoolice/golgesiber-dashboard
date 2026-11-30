@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   DndContext,
   closestCenter,
@@ -12,10 +13,10 @@ import {
   SortableContext,
   sortableKeyboardCoordinates,
   rectSortingStrategy,
+  useSortable,
 } from '@dnd-kit/sortable';
-import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Info, Star, ExternalLink, Activity } from 'lucide-react';
+import { Info, Star, ExternalLink, Activity, Cpu, Server, HardDrive, ShieldCheck } from 'lucide-react';
 import InfoDrawer from '../components/InfoDrawer';
 import { RenderHomelabIcon, matchHomelabIcon } from '../utils/homelabIcons';
 
@@ -57,12 +58,12 @@ const SortableLinkCard = ({
   const testStr = `${link.url || ''} ${link.ip || ''}`.toLowerCase();
   const isLan = testStr.includes('10.') || testStr.includes('192.168.') || testStr.includes('172.') || testStr.includes('localhost') || testStr.includes('.local');
 
-  // Dynamic Brand-Colored Border & Glow
+  // Quiet-Luxury NOC Hairline Border & Subtle Hover
   const hasCustomColour = link.colour && link.colour.startsWith('#') && link.colour.toLowerCase() !== '#161b1f' && link.colour.toLowerCase() !== '#161b22';
   const accentColour = hasCustomColour ? link.colour : 'var(--neon-cyan)';
-  const borderStyle = `1px solid ${hasCustomColour ? `${accentColour}40` : 'var(--border-cyan)'}`;
-  const defaultShadow = `0 4px 20px rgba(0, 0, 0, 0.5), inset 0 0 15px ${accentColour}0a`;
-  const hoverShadow = `0 8px 30px rgba(0, 0, 0, 0.7), 0 0 20px ${accentColour}45, inset 0 0 20px ${accentColour}12`;
+  const borderStyle = '1px solid var(--border-subtle)';
+  const defaultShadow = '0 2px 12px rgba(0, 0, 0, 0.24)';
+  const hoverShadow = `0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px ${accentColour}33`;
 
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
@@ -350,6 +351,7 @@ const Home = () => {
   const [selectedInfoLink, setSelectedInfoLink] = useState(null);
   const [pinnedIds, setPinnedIds] = useState([]);
   const [matomoStats, setMatomoStats] = useState(null);
+  const [liveAudit, setLiveAudit] = useState(null);
   const [liveGuestsByIp, setLiveGuestsByIp] = useState({});
   const backendUrl = `http://${window.location.hostname}:3001`;
 
@@ -397,11 +399,12 @@ const Home = () => {
       })
       .catch(() => {});
 
-    // Fetch Live Proxmox Audit for real-time card status badges
+    // Fetch Live Proxmox Audit for real-time card status badges & Bento strip
     fetch(`${backendUrl}/api/live-audit`, { headers: authHeaders })
       .then(r => (r.ok ? r.json() : null))
       .then(audit => {
         if (audit && Array.isArray(audit.guests)) {
+          setLiveAudit(audit);
           const map = {};
           audit.guests.forEach(g => {
             if (g.ip && g.ip !== '-') {
@@ -506,18 +509,73 @@ const Home = () => {
     return acc;
   }, {});
 
+  const auditGuests = liveAudit?.guests || [];
+  const runningGuests = auditGuests.filter(g => g.status === 'running').length;
+  const totalUpdates = (liveAudit?.host?.pending_updates || 0) + auditGuests.reduce((a, g) => a + (g.updates || 0), 0);
+  const deadBackupsCount = (liveAudit?.backups?.dead_backups || []).length;
+  const memPct = liveAudit?.host?.mem_total_mb
+    ? Math.round((liveAudit.host.mem_used_mb / liveAudit.host.mem_total_mb) * 100)
+    : null;
+  const zfsOk = (liveAudit?.host?.zfs_health || '').toLowerCase().includes('healthy');
+
   return (
-    <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto', position: 'relative' }}>
+    <div style={{ maxWidth: '1400px', margin: '0 auto', position: 'relative' }}>
       
-      {/* Header */}
-      <div style={{ marginBottom: '35px', paddingRight: '280px' }}>
-        <h1 style={{ color: 'var(--neon-cyan)', textShadow: '0 0 15px rgba(0,229,200,0.5)', letterSpacing: '2px', margin: '0 0 8px 0' }}>
-          SİSTEM MERKEZİ
-        </h1>
-        <p style={{ color: 'var(--text-muted)', margin: 0, lineHeight: '1.5' }}>
-          Arama yapmak için <b>CTRL+K</b> kullanın. Kartları sürükleyip sıralayabilir, sol menüden <b>IPAM</b> ve <b>Hızlı Notlar</b>'a ulaşabilirsiniz.
-        </p>
-      </div>
+      {/* Bento Canlı Telemetri Şeridi (Tıklayınca /audit'e gider) */}
+      {liveAudit && (
+        <Link
+          to="/audit"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gap: '12px',
+            marginBottom: '28px',
+            textDecoration: 'none',
+            color: 'inherit'
+          }}
+          title="Detaylı Canlı NOC Audit ekranını aç"
+        >
+          <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Host RAM · pvenew</div>
+              <div className="font-mono" style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-light)', marginTop: '4px' }}>
+                %{memPct ?? '-'} <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 400 }}>({Math.round((liveAudit.host?.mem_used_mb || 0) / 1024)}/{Math.round((liveAudit.host?.mem_total_mb || 0) / 1024)} GB)</span>
+              </div>
+            </div>
+            <Cpu size={18} style={{ color: 'var(--neon-cyan)' }} />
+          </div>
+
+          <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Canlı VM / LXC</div>
+              <div className="font-mono" style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--neon-green)', marginTop: '4px' }}>
+                {runningGuests} <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 400 }}>/ {auditGuests.length} aktif</span>
+              </div>
+            </div>
+            <Server size={18} style={{ color: 'var(--neon-green)' }} />
+          </div>
+
+          <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>ZFS & Depolama</div>
+              <div className="font-mono" style={{ fontSize: '0.95rem', fontWeight: 700, color: zfsOk ? 'var(--neon-green)' : 'var(--neon-red)', marginTop: '4px' }}>
+                {zfsOk ? '✓ Sağlıklı' : (liveAudit.host?.zfs_health || 'Kontrol Et')}
+              </div>
+            </div>
+            <HardDrive size={18} style={{ color: zfsOk ? 'var(--neon-cyan)' : 'var(--neon-red)' }} />
+          </div>
+
+          <div className="glass-panel" style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Güncelleme & Yedek</div>
+              <div className="font-mono" style={{ fontSize: '0.95rem', fontWeight: 700, color: deadBackupsCount > 0 ? 'var(--neon-red)' : totalUpdates > 0 ? 'var(--neon-yellow)' : 'var(--neon-green)', marginTop: '4px' }}>
+                {totalUpdates > 0 ? `${totalUpdates} paket` : 'Tümü Güncel'} · {deadBackupsCount === 0 ? '0 ölü' : `${deadBackupsCount} ölü!`}
+              </div>
+            </div>
+            <ShieldCheck size={18} style={{ color: deadBackupsCount > 0 ? 'var(--neon-red)' : 'var(--neon-cyan)' }} />
+          </div>
+        </Link>
+      )}
       
       {error && (
         <div style={{ padding: '15px', background: 'rgba(255,0,0,0.1)', color: 'var(--neon-red)', border: '1px solid var(--neon-red)', borderRadius: '8px', marginBottom: '25px' }}>

@@ -5,7 +5,7 @@ import Home from './pages/Home';
 import Login from './pages/Login';
 import SpotlightSearch from './components/SpotlightSearch';
 import DynamicBackground from './components/DynamicBackground';
-import CyberStatusBadge from './components/CyberStatusBadge';
+import TopCommandBar from './components/TopCommandBar';
 import QuickNotesDrawer from './components/QuickNotesDrawer';
 import MiniIpamModal from './components/MiniIpamModal';
 import './index.css';
@@ -224,7 +224,6 @@ const App = () => {
   return (
     <Router>
       <DynamicBackground preferences={preferences} />
-      <CyberStatusBadge linksCount={links.length} />
       <SpotlightSearch 
         isOpen={isSpotlightOpen} 
         onClose={() => setIsSpotlightOpen(false)} 
@@ -249,16 +248,22 @@ const App = () => {
           onOpenIpam={() => setIsIpamOpen(true)}
           onOpenQuickNotes={() => setIsQuickNotesOpen(true)}
         />
-        <div className="main-content" style={{ marginLeft: '80px', flex: 1, padding: '84px 24px 24px 24px' }}>
-          <Suspense fallback={<div className="font-mono" style={{ padding: '40px', textAlign: 'center', color: 'var(--neon-cyan)' }}>Modül yükleniyor...</div>}>
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/audit" element={<LiveAudit />} />
-              {auth.user.role === 'admin' && (
-                <Route path="/admin" element={<Admin />} />
-              )}
-            </Routes>
-          </Suspense>
+        <div className="main-shell" style={{ marginLeft: '80px', flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <TopCommandBar
+            linksCount={links.length}
+            onOpenSpotlight={() => setIsSpotlightOpen(true)}
+          />
+          <div className="main-content" style={{ flex: 1, padding: '24px' }}>
+            <Suspense fallback={<div className="font-mono" style={{ padding: '40px', textAlign: 'center', color: 'var(--neon-cyan)' }}>Modül yükleniyor...</div>}>
+              <Routes>
+                <Route path="/" element={<Home />} />
+                <Route path="/audit" element={<LiveAudit />} />
+                {auth.user.role === 'admin' && (
+                  <Route path="/admin" element={<Admin />} />
+                )}
+              </Routes>
+            </Suspense>
+          </div>
         </div>
       </div>
     </Router>
