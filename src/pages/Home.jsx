@@ -26,7 +26,8 @@ const SortableLinkCard = ({
   onOpenInfo, 
   isPinned, 
   onTogglePin,
-  matomoStats 
+  matomoStats,
+  liveGuest
 }) => {
   const {
     attributes,
@@ -243,6 +244,45 @@ const SortableLinkCard = ({
                   </span>
                 )}
 
+                {liveGuest && (
+                  <>
+                    <span
+                      title={`Proxmox ${liveGuest.type} ${liveGuest.id} (${liveGuest.name}) — ${liveGuest.status}`}
+                      style={{
+                        color: liveGuest.status === 'running' ? 'var(--neon-cyan)' : '#fbbf24',
+                        fontSize: '10px',
+                        background: liveGuest.status === 'running' ? 'rgba(0, 229, 200, 0.12)' : 'rgba(251, 191, 36, 0.14)',
+                        border: `1px solid ${liveGuest.status === 'running' ? 'rgba(0, 229, 200, 0.35)' : 'rgba(251, 191, 36, 0.4)'}`,
+                        padding: '1px 6px',
+                        borderRadius: '4px',
+                        fontFamily: 'monospace',
+                        fontWeight: 600
+                      }}
+                    >
+                      {liveGuest.status === 'running'
+                        ? `● ${liveGuest.type} ${liveGuest.id} · ${liveGuest.cores}C/${liveGuest.memory_mb >= 1024 ? `${Math.round(liveGuest.memory_mb / 1024)}G` : `${liveGuest.memory_mb}M`}`
+                        : `🌙 ${liveGuest.type} ${liveGuest.id} · Kapalı`}
+                    </span>
+                    {liveGuest.updates > 0 && (
+                      <span
+                        title={`${liveGuest.updates} bekleyen paket güncellemesi`}
+                        style={{
+                          color: 'var(--neon-yellow)',
+                          fontSize: '10px',
+                          background: 'rgba(255, 204, 0, 0.14)',
+                          border: '1px solid rgba(255, 204, 0, 0.4)',
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          fontFamily: 'monospace',
+                          fontWeight: 700
+                        }}
+                      >
+                        ▲ {liveGuest.updates} upd
+                      </span>
+                    )}
+                  </>
+                )}
+
                 {/* Matomo Daily Visitor Counter Badge (Multi-Site Support) */}
                 {(() => {
                   if (!matomoStats || !matomoStats.configured) return null;
@@ -309,6 +349,7 @@ const Home = () => {
   const [selectedInfoLink, setSelectedInfoLink] = useState(null);
   const [pinnedIds, setPinnedIds] = useState([]);
   const [matomoStats, setMatomoStats] = useState(null);
+  const [liveGuestsByIp, setLiveGuestsByIp] = useState({});
   const backendUrl = `http://${window.location.hostname}:3001`;
 
   const sensors = useSensors(
@@ -351,6 +392,23 @@ const Home = () => {
       .then(data => {
         if (data && data.configured) {
           setMatomoStats(data);
+        }
+      })
+      .catch(() => {});
+
+    // Fetch Live Proxmox Audit for real-time card status badges
+    fetch(`${backendUrl}/api/live-audit`, { headers: authHeaders })
+      .then(r => (r.ok ? r.json() : null))
+      .then(audit => {
+        if (audit && Array.isArray(audit.guests)) {
+          const map = {};
+          audit.guests.forEach(g => {
+            if (g.ip && g.ip !== '-') {
+              const cleanIp = g.ip.split('/')[0].split(' ')[0].trim();
+              map[cleanIp] = g;
+            }
+          });
+          setLiveGuestsByIp(map);
         }
       })
       .catch(() => {});
@@ -517,7 +575,9 @@ const Home = () => {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
-              {pinnedLinks.map(link => (
+              {pinnedLinks.map(link => {
+                const cleanIp = (link.ip || '').split('/')[0].split(' ')[0].trim();
+                return (
                 <SortableLinkCard 
                   key={'pin-' + link.id} 
                   link={link} 
@@ -527,8 +587,10 @@ const Home = () => {
                   isPinned={true}
                   onTogglePin={handleTogglePin}
                   matomoStats={matomoStats}
+                  liveGuest={cleanIp ? liveGuestsByIp[cleanIp] : null}
                 />
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -590,7 +652,9 @@ const Home = () => {
                 strategy={rectSortingStrategy}
               >
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
-                  {catLinks.map((link) => (
+                  {catLinks.map((link) => {
+                    const cleanIp = (link.ip || '').split('/')[0].split(' ')[0].trim();
+                    return (
                     <SortableLinkCard 
                       key={link.id} 
                       link={link} 
@@ -600,8 +664,10 @@ const Home = () => {
                       isPinned={pinnedIds.includes(link.id)}
                       onTogglePin={handleTogglePin}
                       matomoStats={matomoStats}
+                      liveGuest={cleanIp ? liveGuestsByIp[cleanIp] : null}
                     />
-                  ))}
+                    );
+                  })}
                 </div>
               </SortableContext>
             </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Network, Search, ExternalLink, Copy, Check, Server, ChevronDown, ChevronUp, Shield, Hash } from 'lucide-react';
 import { RenderHomelabIcon } from '../utils/homelabIcons';
@@ -8,8 +8,8 @@ const SUBNETS = [
   { id: 'vlan20', name: 'VLAN 20 - WEB', desc: 'Web Siteleri & Dışarı Açık DMZ Servisleri', cidr: '10.20.20.0/24', prefix: '10.20.20.', color: '#22C55E' },
   { id: 'vlan30', name: 'VLAN 30 - CLOUD', desc: 'Bulut Depolama, Dosya & Web Analitik', cidr: '10.30.30.0/24', prefix: '10.30.30.', color: '#3B82F6' },
   { id: 'vlan40', name: 'VLAN 40 - SEC', desc: 'Ağ Güvenliği, Reklam & Tehdit DNS (AdGuard)', cidr: '10.40.40.0/24', prefix: '10.40.40.', color: '#A855F7' },
-  { id: 'vlan50', name: 'VLAN 50 - CORE', desc: 'OPNsense Çekirdek Güvenlik Duvarı & Yönlendirici', cidr: '10.50.50.0/24', prefix: '10.50.50.', color: '#EF4444' },
-  { id: 'lan', name: 'LAN - FİZİKSEL', desc: 'Ev / Fiziksel Modem Ağı', cidr: '192.168.1.0/24', prefix: '192.168.1.', color: '#F59E0B' }
+  { id: 'vlan50', name: 'VLAN 50 - WIFI', desc: 'Kablosuz Ağ & UniFi AP İstemcileri', cidr: '10.50.50.0/24', prefix: '10.50.50.', color: '#EF4444' },
+  { id: 'lan', name: 'LAN - FİZİKSEL', desc: 'Ev / Fiziksel Yönetim & OPNsense Ağı', cidr: '192.168.1.0/24', prefix: '192.168.1.', color: '#F59E0B' }
 ];
 
 const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
@@ -17,6 +17,25 @@ const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
   const [selectedSubnet, setSelectedSubnet] = useState('all');
   const [copiedIp, setCopiedIp] = useState(null);
   const [collapsedSubnets, setCollapsedSubnets] = useState({});
+  const [liveGuests, setLiveGuests] = useState([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const token = localStorage.getItem('golgeToken');
+    const backendUrl = `http://${window.location.hostname}:3001`;
+    fetch(`${backendUrl}/api/live-audit`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (active && json && Array.isArray(json.guests)) {
+          setLiveGuests(json.guests);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isOpen]);
 
   const handleCopy = (ip) => {
     navigator.clipboard.writeText(ip);
@@ -28,24 +47,63 @@ const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
     setCollapsedSubnets(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Group services by subnet
+  // Merge manual dashboard links with live Proxmox VM/LXC inventory (deduped by IP)
+  const mergedItems = useMemo(() => {
+    const byIp = new Map();
+    links.forEach(l => {
+      if (l.ip && l.ip.trim() !== '') {
+        const cleanIp = l.ip.trim().split('/')[0].split(' ')[0];
+        byIp.set(cleanIp, { ...l, ip: cleanIp });
+      }
+    });
+    liveGuests.forEach(g => {
+      if (!g.ip || g.ip === '-' || g.ip.includes('.x')) return;
+      const cleanIp = g.ip.trim().split('/')[0].split(' ')[0];
+      if (byIp.has(cleanIp)) {
+        const existing = byIp.get(cleanIp);
+        byIp.set(cleanIp, { ...existing, liveGuest: g });
+      } else {
+        byIp.set(cleanIp, {
+          id: `pve-live-${g.id}`,
+          title: `${g.name} (${g.type} ${g.id})`,
+          ip: cleanIp,
+          category: `${g.vlan} · PVE Canlı`,
+          url: `http://${cleanIp}`,
+          liveGuest: g,
+          isAutoDiscovered: true
+        });
+      }
+    });
+    return Array.from(byIp.values());
+  }, [links, liveGuests]);
+
+  // Group services by subnet + calculate Next Free IP (>= .100)
   const subnetData = useMemo(() => {
     const data = SUBNETS.map(sub => {
-      const assigned = links.filter(l => l.ip && l.ip.startsWith(sub.prefix)).sort((a, b) => {
+      const assigned = mergedItems.filter(l => l.ip && l.ip.startsWith(sub.prefix)).sort((a, b) => {
         const lastA = parseInt(a.ip.split('.').pop(), 10) || 0;
         const lastB = parseInt(b.ip.split('.').pop(), 10) || 0;
         return lastA - lastB;
       });
+      const usedOctets = new Set(assigned.map(a => parseInt(a.ip.split('.').pop(), 10)).filter(n => !Number.isNaN(n)));
+      let nextFree = null;
+      for (let oct = 100; oct <= 250; oct++) {
+        if (!usedOctets.has(oct)) {
+          nextFree = `${sub.prefix}${oct}`;
+          break;
+        }
+      }
       return {
         ...sub,
         assigned,
-        count: assigned.length
+        count: assigned.length,
+        nextFree
       };
     });
 
     // Collect other/custom IPs
     const allKnownPrefixes = SUBNETS.map(s => s.prefix);
-    const others = links.filter(l => l.ip && !allKnownPrefixes.some(p => l.ip.startsWith(p)));
+    const others = mergedItems.filter(l => l.ip && !allKnownPrefixes.some(p => l.ip.startsWith(p)));
     if (others.length > 0) {
       data.push({
         id: 'others',
@@ -55,12 +113,13 @@ const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
         prefix: '',
         color: '#94A3B8',
         assigned: others,
-        count: others.length
+        count: others.length,
+        nextFree: null
       });
     }
 
     return data;
-  }, [links]);
+  }, [mergedItems]);
 
   const filteredSubnets = useMemo(() => {
     const term = searchTerm.toLowerCase().trim();
@@ -83,9 +142,7 @@ const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
     }).filter(Boolean);
   }, [subnetData, searchTerm, selectedSubnet]);
 
-  const totalAssignedCount = useMemo(() => {
-    return links.filter(l => l.ip && l.ip.trim() !== '').length;
-  }, [links]);
+  const totalAssignedCount = mergedItems.length;
 
   if (!isOpen) return null;
 
@@ -307,7 +364,30 @@ const MiniIpamModal = ({ isOpen, onClose, links = [] }) => {
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        {sub.nextFree && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopy(sub.nextFree);
+                            }}
+                            title="Sıradaki boş IP'yi kopyala"
+                            style={{
+                              fontSize: '11px',
+                              fontFamily: 'monospace',
+                              color: copiedIp === sub.nextFree ? 'var(--bg-dark)' : 'var(--neon-green)',
+                              background: copiedIp === sub.nextFree ? 'var(--neon-green)' : 'rgba(0,255,102,0.1)',
+                              border: '1px solid rgba(0,255,102,0.35)',
+                              padding: '3px 9px',
+                              borderRadius: '6px',
+                              cursor: 'pointer',
+                              fontWeight: 700
+                            }}
+                          >
+                            {copiedIp === sub.nextFree ? '✓ Kopyalandı' : `Boş: ${sub.nextFree}`}
+                          </button>
+                        )}
                         <span style={{ fontSize: '12px', color: 'var(--text-light)', background: 'rgba(255,255,255,0.06)', padding: '4px 10px', borderRadius: '6px' }}>
                           <b>{sub.assigned.length}</b> Atanmış IP
                         </span>

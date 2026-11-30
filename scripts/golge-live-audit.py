@@ -256,17 +256,52 @@ for line in sm_out.splitlines()[1:]:
         "total_gb": total_gb, "used_gb": used_gb, "used_pct": pct
     })
 
+def get_disk_smart(dev_path):
+    """smartctl JSON cikti ile SSD sicaklik, kalan omur (%) ve saglik okur."""
+    info = {"health": "UNKNOWN", "temp_c": None, "life_left_pct": None, "hours": None}
+    rc, out, _ = run(f"smartctl -A -H -j {dev_path} 2>/dev/null", timeout=5)
+    if not out:
+        return info
+    try:
+        j = json.loads(out)
+        if "smart_status" in j:
+            info["health"] = "PASSED" if j["smart_status"].get("passed") else "FAILED"
+        if "temperature" in j and isinstance(j["temperature"].get("current"), int):
+            info["temp_c"] = j["temperature"]["current"]
+        if "power_on_time" in j and isinstance(j["power_on_time"].get("hours"), int):
+            info["hours"] = j["power_on_time"]["hours"]
+        # NVMe wear
+        nvme_log = j.get("nvme_smart_health_information_log", {})
+        if isinstance(nvme_log.get("percentage_used"), int):
+            info["life_left_pct"] = max(0, 100 - nvme_log["percentage_used"])
+        # SATA SSD wear attributes (IDs 231, 233, 202, 177)
+        if info["life_left_pct"] is None:
+            for attr in j.get("ata_smart_attributes", {}).get("table", []):
+                aid = attr.get("id")
+                if aid in (231, 233, 202, 177):
+                    val = attr.get("value")
+                    if isinstance(val, int) and 0 <= val <= 100:
+                        info["life_left_pct"] = val
+                        break
+    except Exception:
+        pass
+    return info
+
+
 physical_disks = []
 rc_d, lsblk_out, _ = run("lsblk -d -J -o NAME,SIZE,MODEL,TRAN 2>/dev/null")
 if rc_d == 0 and lsblk_out:
     try:
         for dev in json.loads(lsblk_out).get("blockdevices", []):
             if dev.get("name", "").startswith(("sd", "nvme")):
+                dev_path = f"/dev/{dev.get('name')}"
+                smart = get_disk_smart(dev_path)
                 physical_disks.append({
-                    "name": f"/dev/{dev.get('name')}",
+                    "name": dev_path,
                     "size": dev.get("size", "-"),
                     "model": (dev.get("model") or "-").strip(),
-                    "tran": dev.get("tran") or "-"
+                    "tran": dev.get("tran") or "-",
+                    **smart
                 })
     except Exception:
         pass

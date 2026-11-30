@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   ShieldCheck, Server, HardDrive, RefreshCw, AlertTriangle,
-  CheckCircle2, XCircle, Database, Clock, Cpu, Network, Trash2
+  CheckCircle2, XCircle, Database, Clock, Cpu, Network, Trash2, Copy, Check, Thermometer
 } from 'lucide-react';
 
 const LiveAudit = () => {
@@ -9,6 +9,7 @@ const LiveAudit = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all'); // all | running | stopped | updates
+  const [copiedMd, setCopiedMd] = useState(false);
 
   const loadAuditData = useCallback(async () => {
     const token = localStorage.getItem('golgeToken');
@@ -109,8 +110,32 @@ const LiveAudit = () => {
   const opnsense = data?.opnsense || {};
   const guests = data?.guests || [];
   const storages = data?.storages || [];
+  const physicalDisks = data?.physical_disks || [];
   const backups = data?.backups || {};
   const schedules = data?.schedules || [];
+
+  const handleCopyMarkdown = () => {
+    const lines = [
+      `# GölgeSiber Canlı Sistem & Yedek Denetim Raporu`,
+      `> **Tarih:** ${formatDate(data?.generated_at)} | **PVE:** ${host.pve_version || '-'} | **ZFS:** ${host.zfs_health || '-'}`,
+      ``,
+      `## VM & LXC Envanteri (${runningCount}/${guests.length} Aktif)`,
+      `| ID | Tür | Servis | Durum | VLAN | IP | DNS | Kaynak | Storage | Update |`,
+      `| :---: | :---: | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :---: |`,
+      ...guests.map(g => `| ${g.id} | ${g.type} | ${g.name} | ${g.status} | ${g.vlan} | ${g.ip} | ${g.dns} | ${g.cores}C/${g.memory_mb}M/${g.disk} | ${g.storage} | ${g.updates || 0} |`),
+      ``,
+      `## Depolama & Fiziksel Diskler`,
+      ...storages.map(s => `- **${s.name}** (${s.type}): ${s.used_gb}/${s.total_gb} GB (%${s.used_pct})`),
+      ...physicalDisks.map(d => `- **${d.name}** (${d.model}, ${d.size}): Sağlık \`${d.health}\`${d.temp_c !== null && d.temp_c !== undefined ? `, ${d.temp_c}°C` : ''}${d.life_left_pct !== null && d.life_left_pct !== undefined ? `, Kalan Ömür %${d.life_left_pct}` : ''}`),
+      ``,
+      `## Yedekleme Özeti`,
+      `- **Ölü Yedek:** ${deadBackups.length === 0 ? 'Yok (Temiz)' : deadBackups.map(d => `VMID ${d.vmid}`).join(', ')}`,
+      `- **Acil_Kurtarma_120G:** ${(backups.acil_kurtarma || []).length} dosya`
+    ];
+    navigator.clipboard.writeText(lines.join('\n'));
+    setCopiedMd(true);
+    setTimeout(() => setCopiedMd(false), 2200);
+  };
 
   const totalGuestUpdates = guests.reduce((acc, g) => acc + (g.updates || 0), 0);
   const totalUpdates = (host.pending_updates || 0) + totalGuestUpdates + (opnsense.update_available ? 1 : 0);
@@ -166,26 +191,49 @@ const LiveAudit = () => {
           </div>
         </div>
 
-        <button
-          onClick={fetchAudit}
-          disabled={loading}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            background: 'rgba(0, 229, 200, 0.12)',
-            color: 'var(--neon-cyan)',
-            border: '1px solid var(--border-cyan)',
-            borderRadius: '10px',
-            padding: '10px 18px',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            fontWeight: 600
-          }}
-        >
-          <RefreshCw size={16} className={loading ? 'animate-pulse' : ''} />
-          {loading ? 'Yenileniyor...' : 'Yenile'}
-        </button>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            onClick={handleCopyMarkdown}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: copiedMd ? 'var(--neon-green)' : 'rgba(0, 255, 102, 0.12)',
+              color: copiedMd ? 'var(--bg-dark)' : 'var(--neon-green)',
+              border: '1px solid var(--border-green)',
+              borderRadius: '10px',
+              padding: '10px 16px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontWeight: 600
+            }}
+            title="Nextcloud Collectives için güncel Markdown raporunu kopyala"
+          >
+            {copiedMd ? <Check size={16} /> : <Copy size={16} />}
+            {copiedMd ? 'Markdown Kopyalandı!' : 'Collectives Raporu Kopyala'}
+          </button>
+
+          <button
+            onClick={fetchAudit}
+            disabled={loading}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: 'rgba(0, 229, 200, 0.12)',
+              color: 'var(--neon-cyan)',
+              border: '1px solid var(--border-cyan)',
+              borderRadius: '10px',
+              padding: '10px 18px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontWeight: 600
+            }}
+          >
+            <RefreshCw size={16} className={loading ? 'animate-pulse' : ''} />
+            {loading ? 'Yenileniyor...' : 'Yenile'}
+          </button>
+        </div>
       </div>
 
       {/* Kritik Uyarı Şeridi (Sadece sorun varsa görünür) */}
@@ -432,6 +480,52 @@ const LiveAudit = () => {
               );
             })}
           </div>
+
+          {physicalDisks.length > 0 && (
+            <>
+              <h3 style={{ margin: '24px 0 12px 0', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--neon-cyan)' }}>
+                <Thermometer size={18} /> Fiziksel Diskler & SMART SSD Ömrü
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {physicalDisks.map(d => {
+                  const lifeColor = d.life_left_pct === null || d.life_left_pct === undefined
+                    ? 'var(--text-muted)'
+                    : d.life_left_pct <= 20 ? 'var(--neon-red)'
+                      : d.life_left_pct <= 40 ? 'var(--neon-yellow)' : 'var(--neon-green)';
+                  return (
+                    <div key={d.name} className="font-mono" style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      background: 'rgba(255,255,255,0.03)',
+                      border: d.health === 'FAILED' ? '1px solid var(--neon-red)' : '1px solid rgba(255,255,255,0.06)',
+                      fontSize: '0.78rem'
+                    }}>
+                      <div style={{ minWidth: 0 }}>
+                        <span style={{ color: 'var(--neon-cyan)', fontWeight: 700 }}>{d.name}</span>{' '}
+                        <span style={{ color: 'var(--text-light)' }}>{d.model}</span>{' '}
+                        <span style={{ color: 'var(--text-muted)' }}>({d.size})</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '10px', flexShrink: 0, alignItems: 'center' }}>
+                        {d.temp_c !== null && d.temp_c !== undefined && (
+                          <span style={{ color: d.temp_c >= 50 ? 'var(--neon-red)' : 'var(--text-light)' }}>{d.temp_c}°C</span>
+                        )}
+                        {d.life_left_pct !== null && d.life_left_pct !== undefined && (
+                          <span style={{ color: lifeColor, fontWeight: 700 }}>Ömür %{d.life_left_pct}</span>
+                        )}
+                        <span style={{ color: d.health === 'PASSED' ? 'var(--neon-green)' : 'var(--neon-yellow)' }}>
+                          {d.health === 'PASSED' ? '✓ OK' : d.health}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
           <h3 style={{ margin: '24px 0 12px 0', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--neon-cyan)' }}>
             <Clock size={18} /> Akıllı Uyku & Yedekleme Takvimi
