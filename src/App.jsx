@@ -249,7 +249,7 @@ const App = () => {
           onOpenIpam={() => setIsIpamOpen(true)}
           onOpenQuickNotes={() => setIsQuickNotesOpen(true)}
         />
-        <div className="main-content" style={{ marginLeft: '80px', flex: 1, padding: '20px' }}>
+        <div className="main-content" style={{ marginLeft: '80px', flex: 1, padding: '84px 24px 24px 24px' }}>
           <Suspense fallback={<div className="font-mono" style={{ padding: '40px', textAlign: 'center', color: 'var(--neon-cyan)' }}>Modül yükleniyor...</div>}>
             <Routes>
               <Route path="/" element={<Home />} />

@@ -171,6 +171,9 @@ const SortableLinkCard = ({
             if (isDragging) e.preventDefault();
             else onPingHeatmap(link.id);
           }}
+          onAuxClick={(e) => {
+            if (e.button === 1 && !isDragging) onPingHeatmap(link.id);
+          }}
         >
           <div style={{ display: 'flex', gap: '15px', alignItems: 'flex-start', paddingRight: '68px' }}>
             {/* Icon Box */}
@@ -416,11 +419,12 @@ const Home = () => {
     const token = localStorage.getItem('golgeToken');
     fetch(`${backendUrl}/api/heatmap`, {
       method: 'POST',
+      keepalive: true,
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ id })
+      body: JSON.stringify({ id: String(id) })
     }).catch(console.error);
   };
 

@@ -67,14 +67,26 @@ const Admin = () => {
     }).catch(err => console.error(err));
   }, [apiUrl]);
 
+  const fetchHeatmap = useCallback(() => {
+    const token = localStorage.getItem('golgeToken');
+    if (!token) return;
+    fetch(`${apiUrl}/heatmap`, { headers: { 'Authorization': `Bearer ${token}` } })
+      .then(r => r.json()).then(setHeatmap).catch(err => console.error(err));
+  }, [apiUrl]);
+
+  useEffect(() => {
+    if (activeTab === 'heatmap') {
+      fetchHeatmap();
+    }
+  }, [activeTab, fetchHeatmap]);
+
   useEffect(() => {
     fetch(`${apiUrl}/links`).then(r => r.json()).then(setLinks).catch(err => console.error(err));
     fetch(`${apiUrl}/tags`).then(r => r.json()).then(setTags).catch(err => console.error(err));
     
     const token = localStorage.getItem('golgeToken');
     if (token) {
-      fetch(`${apiUrl}/heatmap`, { headers: { 'Authorization': `Bearer ${token}` } })
-        .then(r => r.json()).then(setHeatmap).catch(err => console.error(err));
+      fetchHeatmap();
 
       fetch(`${apiUrl}/preferences`, { headers: { 'Authorization': `Bearer ${token}` } })
         .then(r => r.json())
@@ -96,7 +108,7 @@ const Admin = () => {
     return () => {
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
-  }, [apiUrl, isAdmin, fetchUsers]);
+  }, [apiUrl, isAdmin, fetchUsers, fetchHeatmap]);
 
   const saveLinks = (newLinks) => {
     fetch(`${apiUrl}/links`, { 
@@ -866,8 +878,8 @@ const Admin = () => {
               }
 
               return Object.entries(filteredClicks).sort((a,b) => b[1] - a[1]).map(([linkId, count]) => {
-                const link = links.find(l => l.id === linkId);
-                const title = link ? link.title : 'Silinmiş Servis';
+                const link = links.find(l => String(l.id) === String(linkId));
+                const title = link ? link.title : `Silinmiş Servis (#${linkId})`;
                 const total = Object.values(filteredClicks).reduce((acc, c) => acc + c, 0);
                 const pct = ((count / total) * 100).toFixed(1);
                 
