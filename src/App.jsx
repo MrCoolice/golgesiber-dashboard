@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { Terminal, Hexagon, Settings, LogOut, Network, FileText } from 'lucide-react';
+import { Terminal, Hexagon, Settings, LogOut, Network, FileText, ShieldCheck } from 'lucide-react';
 import Home from './pages/Home';
 import Admin from './pages/Admin';
 import Login from './pages/Login';
+import LiveAudit from './pages/LiveAudit';
 import SpotlightSearch from './components/SpotlightSearch';
 import DynamicBackground from './components/DynamicBackground';
 import CyberStatusBadge from './components/CyberStatusBadge';
@@ -52,6 +53,26 @@ const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
           title="Sunucular & Servisler"
         >
           <Terminal size={24} />
+        </Link>
+
+        {/* Canlı Sistem & Yedek Denetimi (NOC Audit) */}
+        <Link 
+          to="/audit" 
+          style={{
+            color: location.pathname === '/audit' ? 'var(--neon-cyan)' : 'var(--text-muted)',
+            textDecoration: 'none',
+            padding: '12px',
+            borderRadius: '12px',
+            background: location.pathname === '/audit' ? 'rgba(0, 229, 200, 0.12)' : 'transparent',
+            border: location.pathname === '/audit' ? '1px solid var(--border-cyan)' : '1px solid transparent',
+            transition: 'all 0.3s ease',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }} 
+          title="Canlı Sistem & Yedek Denetimi (NOC Audit)"
+        >
+          <ShieldCheck size={24} />
         </Link>
 
         {/* Subnet IPAM Butonu */}
@@ -226,6 +247,7 @@ const App = () => {
         <div className="main-content" style={{ marginLeft: '80px', flex: 1, padding: '20px' }}>
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/audit" element={<LiveAudit />} />
             {auth.user.role === 'admin' && (
               <Route path="/admin" element={<Admin />} />
             )}

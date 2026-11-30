@@ -604,6 +604,24 @@ app.post('/api/import', authenticateToken, (req, res) => {
   }
 });
 
+// --- LIVE NOC AUDIT ROUTE (Zero-Trust Push from pvenew) ---
+app.get('/api/live-audit', authenticateToken, (req, res) => {
+  try {
+    const auditFile = path.join(__dirname, 'data', 'live-audit.json');
+    if (!fs.existsSync(auditFile)) {
+      return res.status(404).json({
+        error: 'Canlı denetim verisi henüz oluşturulmadı.',
+        hint: 'pvenew üzerinde /usr/local/bin/golge-live-audit.py scriptini çalıştırın.'
+      });
+    }
+    const raw = fs.readFileSync(auditFile, 'utf8');
+    res.json(JSON.parse(raw));
+  } catch (error) {
+    console.error('Live Audit Read Error:', error);
+    res.status(500).json({ error: 'Denetim verisi okunamadı.' });
+  }
+});
+
 app.listen(3001, '0.0.0.0', () => {
   console.log('Backend API çalışıyor: http://0.0.0.0:3001');
 });
