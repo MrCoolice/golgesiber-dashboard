@@ -141,8 +141,7 @@ _, load_raw, _ = run("cat /proc/loadavg")
 _, mem_raw, _ = run("free -m | awk '/Mem:/ {print $2, $3}'")
 mem_total, mem_used = (int(x) for x in mem_raw.split()[:2]) if mem_raw else (0, 0)
 
-if REFRESH_APT:
-    run("apt-get update -qq", timeout=45)
+run("apt-get update -qq", timeout=45)
 _, host_upd_out, _ = run("apt list --upgradable 2>/dev/null | grep -c '\\[upgradable' || true")
 host_updates = int(host_upd_out) if host_upd_out.isdigit() else 0
 
@@ -220,8 +219,7 @@ for line in pct_out.splitlines()[1:]:
         warnings.append("CLOUD_VLAN DNS 10.40.40.109 olmali")
     upd_cnt = 0
     if status == "running":
-        if REFRESH_APT:
-            run(f"pct exec {ctid} -- apt-get update -qq", timeout=35)
+        run(f"pct exec {ctid} -- apt-get update -qq", timeout=35)
         _, uo, _ = run(
             f"pct exec {ctid} -- bash -c \"apt list --upgradable 2>/dev/null | grep -c '\\[upgradable' || true\"",
             timeout=10
