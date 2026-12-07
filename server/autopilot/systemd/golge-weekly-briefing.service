@@ -1,0 +1,14 @@
+[Unit]
+Description=GolgeSiber Weekly Monday 09:30 5-Channel Executive Briefing
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/golgesiber-dashboard/server/autopilot
+ExecStart=/usr/bin/python3 /root/golgesiber-dashboard/server/autopilot/lxc_social_autopilot.py --weekly-briefing
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/root/golgesiber-dashboard/server/data /root/golgesiber-dashboard/server/autopilot/logs /root/golgesiber-dashboard/server/secrets
+TimeoutStartSec=240

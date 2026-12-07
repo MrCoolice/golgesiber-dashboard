@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Clapperboard, RefreshCw, Play, Download, Trash2, CheckCircle2,
-  PauseCircle, Send, Radio, Terminal, ExternalLink, X, Clock
+  PauseCircle, Send, Radio, Terminal, ExternalLink, X, Clock,
+  Trophy, Flame, ShieldCheck, AlertTriangle, Tv, FileBarChart2
 } from 'lucide-react';
 
 const getApiBase = () => {
@@ -144,6 +145,12 @@ export default function SocialStudio() {
     : rawList.filter((x) => (x.channel || '').toLowerCase() === channelFilter);
 
   const igStats = data?.analytics?.instagram || {};
+  const ytStats = data?.analytics?.youtube || {};
+  const abWinners = data?.analytics?.ab_winners || {};
+  const radar = data?.analytics?.shorts_to_long_radar || [];
+  const health = data?.health || { overall: 'unknown', checks: [], overdue: [] };
+  const totalYtSubs = Object.values(ytStats).reduce((acc, x) => acc + (x?.subscribers || 0), 0);
+  const totalYtViews = Object.values(ytStats).reduce((acc, x) => acc + (x?.total_views || 0), 0);
 
   return (
     <div style={{ maxWidth: '1480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -172,6 +179,18 @@ export default function SocialStudio() {
             <Radio size={14} className="animate-pulse" />
             Proxmox LXC Otopilot: {data?.configured ? 'Aktif (5 dk)' : 'Secrets Bekleniyor'}
           </span>
+
+          <button
+            onClick={() => triggerAutopilot('weekly-briefing')}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: '6px',
+              padding: '8px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '13px',
+              background: 'transparent', color: 'var(--neon-yellow)', border: '1px solid rgba(245, 158, 11, 0.35)',
+            }}
+            title="5-Kanal Haftalık Karneyi Telegram @d8el_bot'a Gönder"
+          >
+            <FileBarChart2 size={14} /> Haftalık Karne
+          </button>
 
           <button
             onClick={() => triggerAutopilot('dispatch')}
@@ -239,12 +258,26 @@ export default function SocialStudio() {
         </div>
 
         <div className="glass-panel glow-card">
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Çalışma Ortamı</div>
-          <div className="font-mono" style={{ fontSize: '20px', fontWeight: 700, color: 'var(--neon-yellow)', marginTop: '10px' }}>
-            {data?.autopilot_mode || 'yükleniyor...'}
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>YouTube (2 Kanal)</div>
+          <div className="font-mono" style={{ fontSize: '28px', fontWeight: 700, color: '#f43f5e', marginTop: '6px' }}>
+            {totalYtSubs} Abone
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+            {totalYtViews.toLocaleString('tr-TR')} toplam izlenme · @gecelore &amp; @golgesiber
+          </div>
+        </div>
+
+        <div className="glass-panel glow-card">
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Token &amp; Sağlık Bekçisi</div>
+          <div className="font-mono" style={{
+            fontSize: '20px', fontWeight: 700, marginTop: '10px', display: 'flex', alignItems: 'center', gap: '8px',
+            color: health.overall === 'ok' ? 'var(--neon-green)' : health.overall === 'critical' ? 'var(--neon-red)' : 'var(--neon-yellow)',
+          }}>
+            {health.overall === 'ok' ? <ShieldCheck size={20} /> : <AlertTriangle size={20} />}
+            {health.overall === 'ok' ? 'TÜMÜ SAĞLIKLI' : health.overall === 'critical' ? 'KRİTİK UYARI' : 'KONTROL BEKLİYOR'}
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' }}>
-            Türkiye Prime Time (UTC+3) Kilitli
+            {(health.checks || []).filter((c) => c.status === 'ok').length}/{(health.checks || []).length || 6} servis aktif · UTC+3 Kilitli
           </div>
         </div>
       </div>
@@ -403,31 +436,116 @@ export default function SocialStudio() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {['golgesiber', 'gecelore', 'dalamanairportsuites'].map((ch) => {
                 const st = igStats[ch];
+                const yt = ytStats[ch];
+                const win = abWinners[ch]?.winner;
                 const qCount = (data?.queued || []).filter((x) => (x.channel || '').toLowerCase() === ch).length;
                 return (
                   <div key={ch} style={{
                     background: 'rgba(7,11,20,0.65)', border: '1px solid var(--border-subtle)',
-                    borderRadius: '8px', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                    borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px',
                   }}>
-                    <div>
-                      <div className="font-mono" style={{ fontSize: '13px', fontWeight: 700, color: CHANNEL_COLORS[ch] }}>
-                        @{ch}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div>
+                        <div className="font-mono" style={{ fontSize: '13px', fontWeight: 700, color: CHANNEL_COLORS[ch] }}>
+                          @{ch}
+                        </div>
+                        <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                          IG: {st ? `${st.followers} takipçi · ${st.media_count} gönderi` : 'veri bekleniyor'}
+                        </div>
+                        {ch !== 'dalamanairportsuites' && (
+                          <div className="font-mono" style={{ fontSize: '11px', color: '#fda4af', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <Tv size={12} /> {yt ? `${yt.subscribers} abone · ${yt.total_views.toLocaleString('tr-TR')} izlenme · ${yt.video_count} video` : 'YT OAuth bekleniyor'}
+                          </div>
+                        )}
                       </div>
-                      <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        {st ? `${st.followers} takipçi · ${st.media_count} gönderi` : 'Meta API bağlı · veri bekleniyor'}
-                      </div>
+                      <span className="font-mono" style={{
+                        fontSize: '11px', padding: '3px 8px', borderRadius: '999px',
+                        background: 'rgba(16,185,129,0.14)', color: 'var(--neon-green)',
+                      }}>
+                        {qCount} kuyrukta
+                      </span>
                     </div>
-                    <span className="font-mono" style={{
-                      fontSize: '11px', padding: '3px 8px', borderRadius: '999px',
-                      background: 'rgba(16,185,129,0.14)', color: 'var(--neon-green)',
-                    }}>
-                      {qCount} kuyrukta
-                    </span>
+                    {win && (
+                      <div className="font-mono" style={{
+                        fontSize: '11px', padding: '4px 8px', borderRadius: '6px',
+                        background: 'rgba(245,158,11,0.12)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.28)',
+                        display: 'inline-flex', alignItems: 'center', gap: '6px',
+                      }}>
+                        <Trophy size={12} /> Kazanan Format: {win.format} {win.verified_48h ? '(48s Doğrulandı)' : '(İlk Veri)'}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           </div>
+
+          {/* Shorts -> Uzun Belgesel Dönüşüm Radarı (AGENTS.md Kural 9) */}
+          <div className="glass-panel">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+              <Flame size={16} style={{ color: '#fb923c' }} />
+              <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Shorts → Uzun Belgesel Radarı</h2>
+            </div>
+            {radar.length === 0 ? (
+              <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                Yeni veriler geldikçe %1.5+ DM paylaşımı veya 250+ izlenme alan kazanan Short&apos;lar burada &quot;🔥 Uzun Belgesele Büyüt&quot; etiketiyle listelenir.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {radar.slice(0, 4).map((r, idx) => (
+                  <a
+                    key={idx}
+                    href={r.permalink}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      textDecoration: 'none', background: 'rgba(251,146,60,0.08)',
+                      border: '1px solid rgba(251,146,60,0.28)', borderRadius: '8px',
+                      padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: '3px',
+                    }}
+                  >
+                    <div className="font-mono" style={{ fontSize: '11px', color: '#fb923c', fontWeight: 700 }}>
+                      🔥 Uzun Belgesele Büyüt · @{r.channel} ({r.platform})
+                    </div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-light)', fontWeight: 600 }}>{r.title}</div>
+                    <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      {r.reason} · {r.format}
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Proaktif Token & Yayın Sağlık Bekçisi */}
+          {(health.checks || []).length > 0 && (
+            <div className="glass-panel" style={{ padding: '14px 16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span className="font-mono" style={{ fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <ShieldCheck size={14} style={{ color: 'var(--neon-green)' }} /> Token &amp; Servis Bekçisi
+                </span>
+                <button onClick={() => triggerAutopilot('health')} style={{ ...btnSec, padding: '3px 8px', fontSize: '11px' }}>
+                  Test Et
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {health.checks.map((c, i) => (
+                  <span
+                    key={i}
+                    title={c.detail}
+                    className="font-mono"
+                    style={{
+                      fontSize: '11px', padding: '3px 8px', borderRadius: '999px',
+                      background: c.status === 'ok' ? 'rgba(16,185,129,0.14)' : c.status === 'error' ? 'rgba(244,63,94,0.16)' : 'rgba(245,158,11,0.14)',
+                      color: c.status === 'ok' ? 'var(--neon-green)' : c.status === 'error' ? 'var(--neon-red)' : 'var(--neon-yellow)',
+                    }}
+                  >
+                    {c.service}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="glass-panel" style={{ padding: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>

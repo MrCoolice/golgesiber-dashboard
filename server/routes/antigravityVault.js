@@ -156,7 +156,14 @@ export function createAntigravityVaultRouter(authenticateToken) {
   // POST /api/antigravity/install-secrets — Secure LAN bootstrap for autopilot secrets (VAULT_SYNC_KEY required)
   router.post('/install-secrets', express.json({ limit: '2mb' }), authSyncOrAdmin, (req, res) => {
     try {
-      const ALLOWED = new Set(['instagram.env', 'instagram_permanent_tokens.json', 'autopilot.env']);
+      const ALLOWED = new Set([
+        'instagram.env',
+        'instagram_permanent_tokens.json',
+        'autopilot.env',
+        'client_secret.json',
+        'token_upload_gecelore.json',
+        'token_upload_golgesiber.json',
+      ]);
       const files = req.body?.files;
       if (!files || typeof files !== 'object') {
         return res.status(400).json({ error: 'files objesi gerekli.' });

@@ -161,7 +161,17 @@ export function createSocialStudioRouter(authenticateToken) {
       const analyticsFile = path.join(DATA_DIR, 'social-analytics.json');
       const analytics = fs.existsSync(analyticsFile)
         ? JSON.parse(fs.readFileSync(analyticsFile, 'utf8'))
-        : { updated_at: null, instagram: {}, youtube: {} };
+        : { updated_at: null, instagram: {}, youtube: {}, ab_winners: {}, shorts_to_long_radar: [] };
+
+      const healthFile = path.join(DATA_DIR, 'social-health.json');
+      const health = fs.existsSync(healthFile)
+        ? JSON.parse(fs.readFileSync(healthFile, 'utf8'))
+        : { checked_at: null, overall: 'unknown', checks: [], overdue: [] };
+
+      const weeklyFile = path.join(DATA_DIR, 'weekly-briefing.json');
+      const weekly_briefing = fs.existsSync(weeklyFile)
+        ? JSON.parse(fs.readFileSync(weeklyFile, 'utf8'))
+        : null;
 
       let logs = [];
       if (fs.existsSync(LOG_FILE)) {
@@ -180,6 +190,8 @@ export function createSocialStudioRouter(authenticateToken) {
         queued,
         published,
         analytics,
+        health,
+        weekly_briefing,
         logs,
       };
       overviewCache = { ts: Date.now(), data: payload };
@@ -205,6 +217,7 @@ export function createSocialStudioRouter(authenticateToken) {
 
       if (action === 'delete') {
         await deleteWebdavPath(nc, baseRel);
+        overviewCache.ts = 0;
         return res.json({ success: true, message: `${folder} sunucudan silindi.` });
       }
 
@@ -214,16 +227,19 @@ export function createSocialStudioRouter(authenticateToken) {
       if (action === 'approve') {
         post.status = 'queued';
         await writeWebdavJson(nc, `${baseRel}/post.json`, post);
+        overviewCache.ts = 0;
         return res.json({ success: true, post });
       }
       if (action === 'pause') {
         post.status = 'paused';
         await writeWebdavJson(nc, `${baseRel}/post.json`, post);
+        overviewCache.ts = 0;
         return res.json({ success: true, post });
       }
       if (action === 'reschedule' && typeof publish_at === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(publish_at)) {
         post.publish_at = publish_at;
         await writeWebdavJson(nc, `${baseRel}/post.json`, post);
+        overviewCache.ts = 0;
         return res.json({ success: true, post });
       }
       if (action === 'publish_now') {
@@ -242,16 +258,24 @@ export function createSocialStudioRouter(authenticateToken) {
     }
   });
 
-  // POST /api/social/run-autopilot — Trigger immediate dispatch/analytics refresh
+  // POST /api/social/run-autopilot — Trigger immediate dispatch/analytics/health/briefing refresh
   router.post('/run-autopilot', authenticateToken, (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin yetkisi gerekir.' });
-    const mode = req.body?.mode === 'analytics' ? '--analytics' : '--dispatch';
+    const modeMap = {
+      analytics: '--analytics',
+      health: '--health',
+      'weekly-briefing': '--weekly-briefing',
+      'tg-poll': '--tg-poll',
+      dispatch: '--dispatch',
+    };
+    const flag = modeMap[req.body?.mode] || '--dispatch';
+    overviewCache.ts = 0;
     const py = process.platform === 'linux' ? 'python3' : 'python';
     const script = path.join(AUTOPILOT_DIR, 'lxc_social_autopilot.py');
-    execFile(py, [script, mode], { timeout: 300000 }, (err) => {
+    execFile(py, [script, flag], { timeout: 300000 }, (err) => {
       if (err) console.error('Manual autopilot error:', err.message);
     });
-    res.json({ success: true, message: `Otopilot (${mode}) tetiklendi.` });
+    res.json({ success: true, message: `Otopilot (${flag}) tetiklendi.` });
   });
 
   // GET /api/social/media/:scope/:folder/:file — Stream or Download from Nextcloud
