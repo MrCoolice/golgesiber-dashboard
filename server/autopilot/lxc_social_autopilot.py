@@ -783,7 +783,7 @@ def refresh_all_analytics(cfg: dict, ig_accounts: dict) -> dict:
 
                 item_data = {
                     "id": m["id"],
-                    "caption_short": (m.get("caption") or "").splitlines()[0][:90],
+                    "caption_short": ((m.get("caption") or "").splitlines() or [""])[0][:90],
                     "media_type": m.get("media_type"),
                     "timestamp": ts_str,
                     "age_hours": round(age_hours, 1),
