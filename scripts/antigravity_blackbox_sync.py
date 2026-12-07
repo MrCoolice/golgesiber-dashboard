@@ -150,9 +150,12 @@ def collect_inventory_and_archive():
                 mcp_path,
                 SOCIAL_SECRETS / "instagram.env",
                 SOCIAL_SECRETS / "instagram_permanent_tokens.json",
+                SOCIAL_SECRETS / "token_upload_gecelore.json",
+                SOCIAL_SECRETS / "token_upload_golgesiber.json",
+                Path(r"C:\Projects\social-autopilot\.env"),
             ]:
                 if sp.exists():
-                    star.add(sp, arcname=sp.name)
+                    star.add(sp, arcname=sp.name if sp.name != ".env" else "autopilot.env")
         enc_secrets_b64 = base64.b64encode(encrypt_aes256_gcm(sbuf.getvalue(), VAULT_PASSPHRASE)).decode("ascii")
 
     return {
