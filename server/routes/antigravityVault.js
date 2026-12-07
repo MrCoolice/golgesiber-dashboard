@@ -153,6 +153,29 @@ export function createAntigravityVaultRouter(authenticateToken) {
     }
   });
 
+  // POST /api/antigravity/install-secrets — Secure LAN bootstrap for autopilot secrets (VAULT_SYNC_KEY required)
+  router.post('/install-secrets', express.json({ limit: '2mb' }), authSyncOrAdmin, (req, res) => {
+    try {
+      const ALLOWED = new Set(['instagram.env', 'instagram_permanent_tokens.json', 'autopilot.env']);
+      const files = req.body?.files;
+      if (!files || typeof files !== 'object') {
+        return res.status(400).json({ error: 'files objesi gerekli.' });
+      }
+      const secDir = path.join(SERVER_DIR, 'secrets');
+      if (!fs.existsSync(secDir)) fs.mkdirSync(secDir, { recursive: true, mode: 0o700 });
+      const written = [];
+      for (const [name, content] of Object.entries(files)) {
+        if (!ALLOWED.has(name) || typeof content !== 'string') continue;
+        fs.writeFileSync(path.join(secDir, name), content, { encoding: 'utf8', mode: 0o600 });
+        written.push(name);
+      }
+      res.json({ success: true, written });
+    } catch (error) {
+      console.error('Install Secrets Error:', error);
+      res.status(500).json({ error: 'Gizli dosyalar yazılamadı.' });
+    }
+  });
+
   // GET /api/antigravity/restore-md — Download latest RESTORE_FOR_AGENT.md
   router.get('/restore-md', authenticateToken, (req, res) => {
     if (!fs.existsSync(RESTORE_MD_FILE)) {

@@ -5,9 +5,8 @@ import {
 } from 'lucide-react';
 
 const getApiBase = () => {
-  const { protocol, hostname, port } = window.location;
-  if (port === '5173' || port === '4173') return `${protocol}//${hostname}:3001`;
-  return '';
+  const { protocol, hostname } = window.location;
+  return `${protocol}//${hostname}:3001`;
 };
 
 const getToken = () => {
