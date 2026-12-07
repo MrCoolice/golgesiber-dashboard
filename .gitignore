@@ -19,6 +19,9 @@ server/.env
 server/.env.*
 !server/.env.example
 server/data/*.json
+server/secrets/
+server/vault/
+server/autopilot/logs/
 golge_backup*.json
 
 # Python cache

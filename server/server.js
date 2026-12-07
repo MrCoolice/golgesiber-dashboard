@@ -12,6 +12,8 @@ import https from 'https';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import fetch from 'node-fetch';
+import { createSocialStudioRouter } from './routes/socialStudio.js';
+import { createAntigravityVaultRouter } from './routes/antigravityVault.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -724,6 +726,10 @@ app.get('/api/live-audit', authenticateToken, (req, res) => {
     res.status(500).json({ error: 'Denetim verisi okunamadı.' });
   }
 });
+
+// --- SOSYAL STÜDYO & ANTIGRAVITY KARA KUTU ROUTES ---
+app.use('/api/social', createSocialStudioRouter(authenticateToken));
+app.use('/api/antigravity', createAntigravityVaultRouter(authenticateToken));
 
 app.listen(3001, '0.0.0.0', () => {
   console.log('Backend API çalışıyor: http://0.0.0.0:3001');

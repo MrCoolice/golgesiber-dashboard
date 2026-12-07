@@ -1,6 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { Terminal, Hexagon, Settings, LogOut, Network, FileText, ShieldCheck } from 'lucide-react';
+import { Terminal, Hexagon, Settings, LogOut, Network, FileText, ShieldCheck, Clapperboard, Cpu } from 'lucide-react';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import SpotlightSearch from './components/SpotlightSearch';
@@ -12,6 +12,8 @@ import './index.css';
 
 const Admin = lazy(() => import('./pages/Admin'));
 const LiveAudit = lazy(() => import('./pages/LiveAudit'));
+const SocialStudio = lazy(() => import('./pages/SocialStudio'));
+const AntigravityVault = lazy(() => import('./pages/AntigravityVault'));
 
 const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
   const location = useLocation();
@@ -74,6 +76,46 @@ const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
           title="Canlı Sistem & Yedek Denetimi (NOC Audit)"
         >
           <ShieldCheck size={24} />
+        </Link>
+
+        {/* Sosyal Stüdyo — 7/24 Otopilot & Medya Kasası */}
+        <Link 
+          to="/social-studio" 
+          style={{
+            color: location.pathname === '/social-studio' ? 'var(--neon-cyan)' : 'var(--text-muted)',
+            textDecoration: 'none',
+            padding: '12px',
+            borderRadius: '12px',
+            background: location.pathname === '/social-studio' ? 'rgba(0, 229, 200, 0.12)' : 'transparent',
+            border: location.pathname === '/social-studio' ? '1px solid var(--border-cyan)' : '1px solid transparent',
+            transition: 'all 0.3s ease',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }} 
+          title="Sosyal Stüdyo (YouTube, Instagram, Medya Kasası)"
+        >
+          <Clapperboard size={24} />
+        </Link>
+
+        {/* Antigravity Kara Kutu (Black Box Vault) */}
+        <Link 
+          to="/antigravity-vault" 
+          style={{
+            color: location.pathname === '/antigravity-vault' ? 'var(--neon-green)' : 'var(--text-muted)',
+            textDecoration: 'none',
+            padding: '12px',
+            borderRadius: '12px',
+            background: location.pathname === '/antigravity-vault' ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+            border: location.pathname === '/antigravity-vault' ? '1px solid var(--border-green)' : '1px solid transparent',
+            transition: 'all 0.3s ease',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }} 
+          title="Antigravity Kara Kutu (Yedek & Kurtarma)"
+        >
+          <Cpu size={24} />
         </Link>
 
         {/* Subnet IPAM Butonu */}
@@ -258,6 +300,8 @@ const App = () => {
               <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/audit" element={<LiveAudit />} />
+                <Route path="/social-studio" element={<SocialStudio />} />
+                <Route path="/antigravity-vault" element={<AntigravityVault />} />
                 {auth.user.role === 'admin' && (
                   <Route path="/admin" element={<Admin />} />
                 )}

@@ -1,0 +1,275 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { execFile } from 'child_process';
+import fetch from 'node-fetch';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const SERVER_DIR = path.resolve(__dirname, '..');
+const SECRETS_DIR = path.join(SERVER_DIR, 'secrets');
+const DATA_DIR = path.join(SERVER_DIR, 'data');
+const AUTOPILOT_DIR = path.join(SERVER_DIR, 'autopilot');
+const LOG_FILE = path.join(AUTOPILOT_DIR, 'logs', 'autopilot.log');
+
+const SAFE_SEG = /^[a-zA-Z0-9._-]+$/;
+
+const parseEnvFile = (filePath) => {
+  const out = {};
+  if (!fs.existsSync(filePath)) return out;
+  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s || s.startsWith('#') || !s.includes('=')) continue;
+    const idx = s.indexOf('=');
+    out[s.slice(0, idx).trim()] = s.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
+  }
+  return out;
+};
+
+const getNcConfig = () => {
+  const env = {
+    ...parseEnvFile(path.join(SECRETS_DIR, 'autopilot.env')),
+    ...parseEnvFile(path.join(SECRETS_DIR, 'instagram.env')),
+  };
+  return {
+    url: (process.env.NC_URL || env.NC_URL || '').replace(/\/+$/, ''),
+    user: process.env.NC_USER || env.NC_USER || '',
+    pass: process.env.NC_APP_PASS || env.NC_APP_PASS || '',
+  };
+};
+
+const ncAuthHeader = (nc) =>
+  'Basic ' + Buffer.from(`${nc.user}:${nc.pass}`).toString('base64');
+
+const webdavUrl = (nc, relPath) => {
+  const encoded = relPath
+    .split('/')
+    .filter(Boolean)
+    .map((s) => encodeURIComponent(s))
+    .join('/');
+  return `${nc.url}/remote.php/dav/files/${encodeURIComponent(nc.user)}/${encoded}`;
+};
+
+const listWebdavFolders = async (nc, relBase) => {
+  if (!nc.url || !nc.user || !nc.pass) return [];
+  const res = await fetch(`${webdavUrl(nc, relBase)}/`, {
+    method: 'PROPFIND',
+    headers: {
+      Authorization: ncAuthHeader(nc),
+      Depth: '1',
+      'Content-Type': 'application/xml',
+    },
+    body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+  });
+  if (!res.ok) return [];
+  const xml = await res.text();
+  const blocks = xml.split(/<d:response>/i).slice(1);
+  const folders = [];
+  const baseNorm = `/${relBase.replace(/^\/|\/$/g, '')}`;
+  for (const b of blocks) {
+    if (!/<d:collection\s*\/>/i.test(b)) continue;
+    const m = b.match(/<d:href>([^<]+)<\/d:href>/i);
+    if (!m) continue;
+    const href = decodeURIComponent(m[1]).replace(/\/+$/, '');
+    const name = href.split('/').pop();
+    if (!name || href.endsWith(baseNorm) || name.startsWith('.') || name === '_YAYINLANDI') continue;
+    folders.push(name);
+  }
+  return folders.sort();
+};
+
+const readWebdavJson = async (nc, relPath) => {
+  try {
+    const res = await fetch(webdavUrl(nc, relPath), {
+      headers: { Authorization: ncAuthHeader(nc) },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+};
+
+const writeWebdavJson = async (nc, relPath, obj) => {
+  const res = await fetch(webdavUrl(nc, relPath), {
+    method: 'PUT',
+    headers: {
+      Authorization: ncAuthHeader(nc),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(obj, null, 2),
+  });
+  if (!res.ok) throw new Error(`WebDAV PUT failed (${res.status})`);
+};
+
+const deleteWebdavPath = async (nc, relPath) => {
+  const res = await fetch(webdavUrl(nc, relPath), {
+    method: 'DELETE',
+    headers: { Authorization: ncAuthHeader(nc) },
+  });
+  if (!res.ok && res.status !== 404) throw new Error(`WebDAV DELETE failed (${res.status})`);
+};
+
+export function createSocialStudioRouter(authenticateToken) {
+  const router = express.Router();
+
+  // GET /api/social/overview — Queue, Archive, Analytics, Live Logs
+  router.get('/overview', authenticateToken, async (req, res) => {
+    try {
+      const nc = getNcConfig();
+      const configured = Boolean(nc.url && nc.user && nc.pass);
+
+      let queued = [];
+      let published = [];
+
+      if (configured) {
+        const qFolders = await listWebdavFolders(nc, '_YAYIN_KUYRUGU');
+        const qItems = await Promise.all(
+          qFolders.map(async (folder) => {
+            const post = await readWebdavJson(nc, `_YAYIN_KUYRUGU/${folder}/post.json`);
+            return post ? { ...post, folder, scope: 'queue' } : null;
+          })
+        );
+        queued = qItems.filter(Boolean).sort((a, b) => (a.publish_at || '').localeCompare(b.publish_at || ''));
+
+        const aFolders = (await listWebdavFolders(nc, '_YAYIN_KUYRUGU/_YAYINLANDI')).slice(-20).reverse();
+        const aItems = await Promise.all(
+          aFolders.map(async (folder) => {
+            const post = await readWebdavJson(nc, `_YAYIN_KUYRUGU/_YAYINLANDI/${folder}/post.json`);
+            return post ? { ...post, folder, scope: 'archive' } : null;
+          })
+        );
+        published = aItems.filter(Boolean);
+      }
+
+      const analyticsFile = path.join(DATA_DIR, 'social-analytics.json');
+      const analytics = fs.existsSync(analyticsFile)
+        ? JSON.parse(fs.readFileSync(analyticsFile, 'utf8'))
+        : { updated_at: null, instagram: {}, youtube: {} };
+
+      let logs = [];
+      if (fs.existsSync(LOG_FILE)) {
+        logs = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/).filter(Boolean).slice(-50);
+      }
+
+      res.json({
+        configured,
+        autopilot_mode: process.platform === 'linux' ? 'proxmox-lxc-systemd' : 'local-dev',
+        counts: {
+          pending_approval: queued.filter((x) => x.status === 'pending_approval').length,
+          queued: queued.filter((x) => x.status !== 'pending_approval').length,
+          published: published.length,
+        },
+        queued,
+        published,
+        analytics,
+        logs,
+      });
+    } catch (error) {
+      console.error('Social Overview Error:', error);
+      res.status(500).json({ error: 'Sosyal Stüdyo verileri yüklenemedi.' });
+    }
+  });
+
+  // POST /api/social/action — Approve, Pause, Reschedule, Publish Now, Delete
+  router.post('/action', authenticateToken, async (req, res) => {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Bu işlem için admin yetkisi gerekir.' });
+    }
+    try {
+      const { action, folder, scope = 'queue', publish_at } = req.body || {};
+      if (!folder || !SAFE_SEG.test(folder)) {
+        return res.status(400).json({ error: 'Geçersiz paket klasör adı.' });
+      }
+      const nc = getNcConfig();
+      const baseRel = scope === 'archive' ? `_YAYIN_KUYRUGU/_YAYINLANDI/${folder}` : `_YAYIN_KUYRUGU/${folder}`;
+
+      if (action === 'delete') {
+        await deleteWebdavPath(nc, baseRel);
+        return res.json({ success: true, message: `${folder} sunucudan silindi.` });
+      }
+
+      const post = await readWebdavJson(nc, `${baseRel}/post.json`);
+      if (!post) return res.status(404).json({ error: 'post.json bulunamadı.' });
+
+      if (action === 'approve') {
+        post.status = 'queued';
+        await writeWebdavJson(nc, `${baseRel}/post.json`, post);
+        return res.json({ success: true, post });
+      }
+      if (action === 'pause') {
+        post.status = 'paused';
+        await writeWebdavJson(nc, `${baseRel}/post.json`, post);
+        return res.json({ success: true, post });
+      }
+      if (action === 'reschedule' && typeof publish_at === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(publish_at)) {
+        post.publish_at = publish_at;
+        await writeWebdavJson(nc, `${baseRel}/post.json`, post);
+        return res.json({ success: true, post });
+      }
+      if (action === 'publish_now') {
+        const py = process.platform === 'linux' ? 'python3' : 'python';
+        const script = path.join(AUTOPILOT_DIR, 'lxc_social_autopilot.py');
+        execFile(py, [script, '--publish-now', folder], { timeout: 300000 }, (err) => {
+          if (err) console.error('Publish-now error:', err.message);
+        });
+        return res.json({ success: true, message: `${folder} hemen yayına alındı (arka planda işleniyor).` });
+      }
+
+      return res.status(400).json({ error: 'Desteklenmeyen aksiyon.' });
+    } catch (error) {
+      console.error('Social Action Error:', error);
+      res.status(500).json({ error: 'İşlem sırasında hata oluştu.' });
+    }
+  });
+
+  // POST /api/social/run-autopilot — Trigger immediate dispatch/analytics refresh
+  router.post('/run-autopilot', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin yetkisi gerekir.' });
+    const mode = req.body?.mode === 'analytics' ? '--analytics' : '--dispatch';
+    const py = process.platform === 'linux' ? 'python3' : 'python';
+    const script = path.join(AUTOPILOT_DIR, 'lxc_social_autopilot.py');
+    execFile(py, [script, mode], { timeout: 300000 }, (err) => {
+      if (err) console.error('Manual autopilot error:', err.message);
+    });
+    res.json({ success: true, message: `Otopilot (${mode}) tetiklendi.` });
+  });
+
+  // GET /api/social/media/:scope/:folder/:file — Stream or Download from Nextcloud
+  router.get('/media/:scope/:folder/:file', authenticateToken, async (req, res) => {
+    try {
+      const { scope, folder, file } = req.params;
+      if (!['queue', 'archive'].includes(scope) || !SAFE_SEG.test(folder) || !SAFE_SEG.test(file)) {
+        return res.status(400).json({ error: 'Geçersiz medya yolu.' });
+      }
+      const nc = getNcConfig();
+      const rel = scope === 'archive'
+        ? `_YAYIN_KUYRUGU/_YAYINLANDI/${folder}/${file}`
+        : `_YAYIN_KUYRUGU/${folder}/${file}`;
+
+      const headers = { Authorization: ncAuthHeader(nc) };
+      if (req.headers.range) headers.Range = req.headers.range;
+
+      const upstream = await fetch(webdavUrl(nc, rel), { headers });
+      if (!upstream.ok && upstream.status !== 206) {
+        return res.status(upstream.status).json({ error: 'Medya dosyası bulunamadı.' });
+      }
+
+      res.status(upstream.status);
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (req.query.download === '1') {
+        res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+      }
+      upstream.body.pipe(res);
+    } catch (error) {
+      console.error('Social Media Stream Error:', error);
+      res.status(500).json({ error: 'Medya akışı başarısız.' });
+    }
+  });
+
+  return router;
+}

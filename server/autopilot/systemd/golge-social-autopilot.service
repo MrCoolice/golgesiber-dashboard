@@ -1,0 +1,12 @@
+[Unit]
+Description=GolgeSiber 7/24 Social Media Autopilot (Nextcloud WebDAV -> IG/YT/Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/golgesiber-dashboard/server/autopilot
+ExecStart=/usr/bin/python3 /root/golgesiber-dashboard/server/autopilot/lxc_social_autopilot.py --dispatch
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true

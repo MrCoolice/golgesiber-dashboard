@@ -1,0 +1,493 @@
+import { useState, useEffect, useCallback } from 'react';
+import {
+  Clapperboard, RefreshCw, Play, Download, Trash2, CheckCircle2,
+  PauseCircle, Send, Radio, Terminal, ExternalLink, X, Clock
+} from 'lucide-react';
+
+const getApiBase = () => {
+  const { protocol, hostname, port } = window.location;
+  if (port === '5173' || port === '4173') return `${protocol}//${hostname}:3001`;
+  return '';
+};
+
+const getToken = () => {
+  try {
+    const raw = localStorage.getItem('golge_auth');
+    if (raw) return JSON.parse(raw)?.token || '';
+  } catch { /* ignore */ }
+  return localStorage.getItem('token') || '';
+};
+
+const CHANNEL_COLORS = {
+  golgesiber: '#00e5c8',
+  gecelore: '#a78bfa',
+  dalamanairportsuites: '#f59e0b',
+};
+
+export default function SocialStudio() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('queued');
+  const [channelFilter, setChannelFilter] = useState('all');
+  const [previewItem, setPreviewItem] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [toast, setToast] = useState('');
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 4000);
+  };
+
+  const fetchOverview = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
+    try {
+      const res = await fetch(`${getApiBase()}/api/social/overview`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      if (!res.ok) throw new Error('Veri alınamadı');
+      setData(await res.json());
+    } catch (e) {
+      showToast(`Hata: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${getApiBase()}/api/social/overview`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Veri alınamadı'))))
+      .then((json) => { if (active) setData(json); })
+      .catch((e) => { if (active) showToast(`Hata: ${e.message}`); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const runAction = async (action, item) => {
+    if (action === 'delete' && !window.confirm(`${item.folder} sunucudan kalıcı olarak silinsin mi?`)) return;
+    if (action === 'publish_now' && !window.confirm(`${item.title || item.folder} hemen Instagram'da yayınlansın mı?`)) return;
+    try {
+      const res = await fetch(`${getApiBase()}/api/social/action`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ action, folder: item.folder, scope: item.scope || 'queue' }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'İşlem başarısız');
+      showToast(json.message || 'İşlem tamamlandı.');
+      fetchOverview();
+    } catch (e) {
+      showToast(`Hata: ${e.message}`);
+    }
+  };
+
+  const triggerAutopilot = async (mode = 'dispatch') => {
+    try {
+      const res = await fetch(`${getApiBase()}/api/social/run-autopilot`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ mode }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Tetiklenemedi');
+      showToast(json.message);
+      setTimeout(fetchOverview, 3500);
+    } catch (e) {
+      showToast(`Hata: ${e.message}`);
+    }
+  };
+
+  const openMedia = async (item, download = false) => {
+    const file = item.files?.video || 'video.mp4';
+    const url = `${getApiBase()}/api/social/media/${item.scope || 'queue'}/${encodeURIComponent(item.folder)}/${encodeURIComponent(file)}${download ? '?download=1' : ''}`;
+    try {
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${getToken()}` } });
+      if (!res.ok) throw new Error('Video indirilemedi');
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      if (download) {
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = `${item.folder}.mp4`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      } else {
+        setPreviewItem(item);
+        setPreviewUrl(objUrl);
+      }
+    } catch (e) {
+      showToast(`Medya hatası: ${e.message}`);
+    }
+  };
+
+  const closePreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl('');
+    setPreviewItem(null);
+  };
+
+  const rawList = tab === 'published'
+    ? (data?.published || [])
+    : tab === 'pending'
+      ? (data?.queued || []).filter((x) => x.status === 'pending_approval')
+      : (data?.queued || []);
+
+  const items = channelFilter === 'all'
+    ? rawList
+    : rawList.filter((x) => (x.channel || '').toLowerCase() === channelFilter);
+
+  const igStats = data?.analytics?.instagram || {};
+
+  return (
+    <div style={{ maxWidth: '1480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      {/* Top Header */}
+      <div className="glass-panel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ padding: '10px', borderRadius: '10px', background: 'rgba(0, 229, 200, 0.12)', border: '1px solid var(--border-cyan)', color: 'var(--neon-cyan)' }}>
+            <Clapperboard size={24} />
+          </div>
+          <div>
+            <h1 style={{ margin: 0, fontSize: '22px', fontWeight: 700, letterSpacing: '-0.02em' }}>
+              Sosyal Stüdyo — 7/24 Otopilot &amp; 5-Kanal Analitik
+            </h1>
+            <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              Nextcloud WebDAV Kuyruğu · Meta Graph API v27 · YouTube Data API v3 · Telegram @d8el_bot
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <span className="font-mono" style={{
+            display: 'inline-flex', alignItems: 'center', gap: '8px',
+            padding: '7px 14px', borderRadius: '999px', fontSize: '12px',
+            background: 'rgba(16, 185, 129, 0.12)', color: 'var(--neon-green)', border: '1px solid var(--border-green)',
+          }}>
+            <Radio size={14} className="animate-pulse" />
+            Proxmox LXC Otopilot: {data?.configured ? 'Aktif (5 dk)' : 'Secrets Bekleniyor'}
+          </span>
+
+          <button
+            onClick={() => triggerAutopilot('dispatch')}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: '6px',
+              padding: '8px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '13px',
+              background: 'transparent', color: 'var(--text-light)', border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <Send size={14} /> Şimdi Kontrol Et
+          </button>
+
+          <button
+            onClick={fetchOverview}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: '6px',
+              padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: 700, fontSize: '13px',
+              background: 'var(--neon-cyan)', color: '#070b14', border: 'none',
+            }}
+          >
+            <RefreshCw size={14} /> Kuyruğu Yenile
+          </button>
+        </div>
+      </div>
+
+      {toast && (
+        <div className="font-mono" style={{
+          padding: '10px 16px', borderRadius: '8px', fontSize: '13px',
+          background: 'rgba(0, 229, 200, 0.14)', border: '1px solid var(--border-cyan)', color: 'var(--neon-cyan)',
+        }}>
+          {toast}
+        </div>
+      )}
+
+      {/* 4 KPI Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+        <div className="glass-panel glow-card">
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Aktif Kuyruk</div>
+          <div className="font-mono" style={{ fontSize: '28px', fontWeight: 700, color: 'var(--neon-cyan)', marginTop: '6px' }}>
+            {(data?.counts?.queued || 0) + (data?.counts?.pending_approval || 0)} Paket
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+            {data?.counts?.pending_approval || 0} Onay Bekliyor · {data?.counts?.queued || 0} Zamanlandı
+          </div>
+        </div>
+
+        <div className="glass-panel glow-card">
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Arşiv / Yayında</div>
+          <div className="font-mono" style={{ fontSize: '28px', fontWeight: 700, color: 'var(--neon-green)', marginTop: '6px' }}>
+            {data?.counts?.published || 0} Yayın
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+            _YAYINLANDI kasasında saklanıyor
+          </div>
+        </div>
+
+        <div className="glass-panel glow-card">
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Instagram Takipçi (3 Hesap)</div>
+          <div className="font-mono" style={{ fontSize: '28px', fontWeight: 700, color: 'var(--text-light)', marginTop: '6px' }}>
+            {Object.values(igStats).reduce((acc, x) => acc + (x?.followers || 0), 0)}
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+            @golgesiber · @gecelore · @dalamanairportsuites
+          </div>
+        </div>
+
+        <div className="glass-panel glow-card">
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Çalışma Ortamı</div>
+          <div className="font-mono" style={{ fontSize: '20px', fontWeight: 700, color: 'var(--neon-yellow)', marginTop: '10px' }}>
+            {data?.autopilot_mode || 'yükleniyor...'}
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' }}>
+            Türkiye Prime Time (UTC+3) Kilitli
+          </div>
+        </div>
+      </div>
+
+      {/* Main 2-Column Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.85fr) minmax(300px, 1fr)', gap: '20px', alignItems: 'start' }}>
+        {/* Left: Queue & Media Vault */}
+        <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>Yayın Kuyruğu &amp; Medya Kasası</h2>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Önizle, indir, onayla veya sunucudan temizle</div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {[
+                { id: 'queued', label: `Kuyrukta (${data?.counts?.queued || 0})` },
+                { id: 'pending', label: `Onay Bekliyor (${data?.counts?.pending_approval || 0})` },
+                { id: 'published', label: `Yayında (${data?.counts?.published || 0})` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  className="font-mono"
+                  style={{
+                    padding: '6px 12px', borderRadius: '8px', fontSize: '12px', cursor: 'pointer',
+                    background: tab === t.id ? 'rgba(0, 229, 200, 0.16)' : 'rgba(7, 11, 20, 0.6)',
+                    color: tab === t.id ? 'var(--neon-cyan)' : 'var(--text-muted)',
+                    border: `1px solid ${tab === t.id ? 'var(--border-cyan)' : 'var(--border-subtle)'}`,
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Channel Filter Pills */}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {['all', 'golgesiber', 'gecelore', 'dalamanairportsuites'].map((ch) => (
+              <button
+                key={ch}
+                onClick={() => setChannelFilter(ch)}
+                className="font-mono"
+                style={{
+                  padding: '4px 10px', borderRadius: '999px', fontSize: '11px', cursor: 'pointer',
+                  background: channelFilter === ch ? 'rgba(255,255,255,0.12)' : 'transparent',
+                  color: channelFilter === ch ? '#fff' : 'var(--text-muted)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                {ch === 'all' ? 'Tüm Kanallar' : `@${ch}`}
+              </button>
+            ))}
+          </div>
+
+          {loading ? (
+            <div className="font-mono" style={{ padding: '32px', textAlign: 'center', color: 'var(--neon-cyan)' }}>
+              Nextcloud WebDAV kuyruğu taranıyor...
+            </div>
+          ) : items.length === 0 ? (
+            <div style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '14px' }}>
+              Bu sekmede paket bulunmuyor.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {items.map((item) => {
+                const chColor = CHANNEL_COLORS[(item.channel || '').toLowerCase()] || 'var(--neon-cyan)';
+                return (
+                  <div
+                    key={item.folder}
+                    style={{
+                      background: 'rgba(7, 11, 20, 0.72)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '10px',
+                      padding: '14px 16px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span className="font-mono" style={{ fontSize: '12px', fontWeight: 700, color: chColor }}>
+                            @{item.channel}
+                          </span>
+                          <span className="font-mono" style={{
+                            fontSize: '11px', padding: '2px 8px', borderRadius: '999px',
+                            background: item.status === 'published' ? 'rgba(16,185,129,0.15)' : item.status === 'paused' ? 'rgba(244,63,94,0.15)' : 'rgba(245,158,11,0.15)',
+                            color: item.status === 'published' ? 'var(--neon-green)' : item.status === 'paused' ? 'var(--neon-red)' : 'var(--neon-yellow)',
+                          }}>
+                            {item.status || 'queued'}
+                          </span>
+                          <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <Clock size={12} /> {item.publish_at} UTC+3
+                          </span>
+                        </div>
+                        <div style={{ fontWeight: 600, fontSize: '15px', marginTop: '6px', color: 'var(--text-light)' }}>
+                          {item.title || item.folder}
+                        </div>
+                        <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                          {item.platform} · {item.folder}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button onClick={() => openMedia(item, false)} style={btnSec} title="Videoyu Tarayıcıda İzle">
+                          <Play size={13} /> Önizle
+                        </button>
+                        <button onClick={() => openMedia(item, true)} style={btnSec} title="MP4 İndir">
+                          <Download size={13} /> İndir
+                        </button>
+                        {item.scope === 'queue' && item.status !== 'queued' && (
+                          <button onClick={() => runAction('approve', item)} style={btnGreen}>
+                            <CheckCircle2 size={13} /> Onayla
+                          </button>
+                        )}
+                        {item.scope === 'queue' && item.status === 'queued' && (
+                          <button onClick={() => runAction('pause', item)} style={btnSec}>
+                            <PauseCircle size={13} /> Duraklat
+                          </button>
+                        )}
+                        {item.scope === 'queue' && (
+                          <button onClick={() => runAction('publish_now', item)} style={btnPrimary}>
+                            <Send size={13} /> Şimdi Yayınla
+                          </button>
+                        )}
+                        {item.ig_permalink && (
+                          <a href={item.ig_permalink} target="_blank" rel="noreferrer" style={{ ...btnGreen, textDecoration: 'none' }}>
+                            <ExternalLink size={13} /> Canlı IG
+                          </a>
+                        )}
+                        <button onClick={() => runAction('delete', item)} style={btnDanger} title="Sunucudan Sil">
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right: 5-Channel Health + Live Log Terminal */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="glass-panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Kanal Sağlığı (Meta + YT)</h2>
+              <button onClick={() => triggerAutopilot('analytics')} style={{ ...btnSec, padding: '4px 10px', fontSize: '11px' }}>
+                Veriyi Güncelle
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {['golgesiber', 'gecelore', 'dalamanairportsuites'].map((ch) => {
+                const st = igStats[ch];
+                const qCount = (data?.queued || []).filter((x) => (x.channel || '').toLowerCase() === ch).length;
+                return (
+                  <div key={ch} style={{
+                    background: 'rgba(7,11,20,0.65)', border: '1px solid var(--border-subtle)',
+                    borderRadius: '8px', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                  }}>
+                    <div>
+                      <div className="font-mono" style={{ fontSize: '13px', fontWeight: 700, color: CHANNEL_COLORS[ch] }}>
+                        @{ch}
+                      </div>
+                      <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {st ? `${st.followers} takipçi · ${st.media_count} gönderi` : 'Meta API bağlı · veri bekleniyor'}
+                      </div>
+                    </div>
+                    <span className="font-mono" style={{
+                      fontSize: '11px', padding: '3px 8px', borderRadius: '999px',
+                      background: 'rgba(16,185,129,0.14)', color: 'var(--neon-green)',
+                    }}>
+                      {qCount} kuyrukta
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="glass-panel" style={{ padding: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+              <Terminal size={15} style={{ color: 'var(--neon-cyan)' }} />
+              <span className="font-mono" style={{ fontSize: '12px', fontWeight: 700 }}>autopilot.log (LXC Canlı)</span>
+            </div>
+            <div className="font-mono" style={{
+              background: '#050810', borderRadius: '8px', padding: '12px',
+              maxHeight: '280px', overflowY: 'auto', fontSize: '11px', lineHeight: 1.55,
+              color: '#94a3b8', border: '1px solid rgba(148,163,184,0.1)',
+            }}>
+              {(data?.logs || []).length === 0 ? (
+                <div>Henüz LXC log kaydı yok.</div>
+              ) : (
+                data.logs.map((line, i) => (
+                  <div key={i} style={{ color: line.includes('[ERROR]') ? 'var(--neon-red)' : line.includes('[OK]') ? 'var(--neon-green)' : '#94a3b8' }}>
+                    {line}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Video Preview Modal */}
+      {previewItem && previewUrl && (
+        <div
+          onClick={closePreview}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(4,7,14,0.85)',
+            backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel"
+            style={{ maxWidth: '460px', width: '100%', display: 'flex', flexDirection: 'column', gap: '12px' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontWeight: 700, fontSize: '15px' }}>{previewItem.title || previewItem.folder}</div>
+              <button onClick={closePreview} style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <video src={previewUrl} controls autoPlay style={{ width: '100%', maxHeight: '72vh', borderRadius: '8px', background: '#000' }} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const btnBase = {
+  display: 'inline-flex', alignItems: 'center', gap: '5px',
+  padding: '6px 10px', borderRadius: '6px', cursor: 'pointer',
+  fontSize: '12px', fontWeight: 600,
+};
+const btnSec = { ...btnBase, background: 'transparent', color: '#e2e8f0', border: '1px solid rgba(148,163,184,0.22)' };
+const btnPrimary = { ...btnBase, background: '#00e5c8', color: '#070b14', border: 'none' };
+const btnGreen = { ...btnBase, background: 'rgba(16,185,129,0.16)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)' };
+const btnDanger = { ...btnBase, background: 'rgba(244,63,94,0.14)', color: '#f43f5e', border: '1px solid rgba(244,63,94,0.32)' };
