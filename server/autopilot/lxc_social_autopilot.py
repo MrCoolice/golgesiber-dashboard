@@ -228,7 +228,9 @@ def load_ig_accounts() -> dict:
     by_user = {}
     for ig_id, info in raw.items():
         uname = str(info.get("username", "")).lower().lstrip("@")
-        by_user[uname] = {"ig_id": ig_id, "token": info["access_token"], "username": uname}
+        tok = info.get("page_access_token") or info.get("access_token")
+        if uname and tok:
+            by_user[uname] = {"ig_id": ig_id, "token": tok, "username": uname}
     return by_user
 
 
