@@ -48,6 +48,7 @@ HEALTH_ALERTS_FILE = DATA_DIR / "health-alerts.json"
 TG_STATE_FILE = DATA_DIR / "tg-state.json"
 WEEKLY_FILE = DATA_DIR / "weekly-briefing.json"
 OUTLIER_FILE = DATA_DIR / "outlier-radar.json"
+REMINDERS_FILE = DATA_DIR / "social-reminders.json"
 
 
 def log(msg: str, level: str = "INFO") -> None:
@@ -1102,9 +1103,45 @@ def run_dispatch(cfg: dict, force_folder: str | None = None) -> int:
     # 3. Proactive Health Watchdog
     if not force_folder:
         run_health_check(cfg, ig_accounts, folders=folders)
+        check_due_reminders(cfg)
 
     log(f"Dispatch cycle complete. Checked={len(folders)} Published={published}")
     return published
+
+
+def check_due_reminders(cfg: dict) -> int:
+    """Send Telegram @d8el_bot alert for any due, uncompleted manual reminder."""
+    if not REMINDERS_FILE.exists():
+        return 0
+    try:
+        items = json.loads(REMINDERS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    now = dt.datetime.now()
+    changed = False
+    sent = 0
+    for item in items:
+        if item.get("done") or item.get("notified") or not item.get("remind_at"):
+            continue
+        try:
+            due = dt.datetime.strptime(item["remind_at"], "%Y-%m-%d %H:%M")
+        except Exception:
+            continue
+        if due <= now:
+            copy_block = f"\n\n<code>{item['copy_text']}</code>" if item.get("copy_text") else ""
+            tg_notify(
+                cfg,
+                f"⏰ <b>Sosyal Stüdyo Hatırlatıcısı</b>\n"
+                f"📌 <b>{item.get('title', '')}</b>\n"
+                f"🕒 Saat: {item['remind_at']} UTC+3{copy_block}",
+            )
+            item["notified"] = True
+            changed = True
+            sent += 1
+            log(f"Reminder sent to Telegram: {item.get('title')}", "OK")
+    if changed:
+        REMINDERS_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    return sent
 
 
 def main() -> None:

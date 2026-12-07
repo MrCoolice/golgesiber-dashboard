@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   Clapperboard, RefreshCw, Play, Download, Trash2, CheckCircle2,
   PauseCircle, Send, Radio, Terminal, ExternalLink, X, Clock,
-  Trophy, Flame, ShieldCheck, AlertTriangle, Tv, FileBarChart2
+  Trophy, Flame, ShieldCheck, AlertTriangle, Tv, FileBarChart2, Bell, Copy, Plus, CheckSquare, Square
 } from 'lucide-react';
 
 const getApiBase = () => {
@@ -32,6 +32,9 @@ export default function SocialStudio() {
   const [previewItem, setPreviewItem] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [toast, setToast] = useState('');
+  const [remTitle, setRemTitle] = useState('');
+  const [remAt, setRemAt] = useState('');
+  const [remNote, setRemNote] = useState('');
 
   const showToast = (msg) => {
     setToast(msg);
@@ -134,6 +137,55 @@ export default function SocialStudio() {
     setPreviewItem(null);
   };
 
+  const toggleReminder = async (item) => {
+    try {
+      const res = await fetch(`${getApiBase()}/api/social/reminders/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({ done: !item.done }),
+      });
+      if (!res.ok) throw new Error('Güncellenemedi');
+      fetchOverview();
+    } catch (e) {
+      showToast(`Hata: ${e.message}`);
+    }
+  };
+
+  const addReminder = async (e) => {
+    e.preventDefault();
+    if (!remTitle.trim()) return;
+    try {
+      const res = await fetch(`${getApiBase()}/api/social/reminders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({ title: remTitle, remind_at: remAt, copy_text: remNote }),
+      });
+      if (!res.ok) throw new Error('Eklenemedi');
+      setRemTitle('');
+      setRemAt('');
+      setRemNote('');
+      showToast('Hatırlatıcı eklendi (vakti gelince Telegram @d8el_bot uyaracak).');
+      fetchOverview();
+    } catch (e) {
+      showToast(`Hata: ${e.message}`);
+    }
+  };
+
+  const deleteReminder = async (id) => {
+    try {
+      await fetch(`${getApiBase()}/api/social/reminders/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      fetchOverview();
+    } catch { /* ignore */ }
+  };
+
+  const copyText = (txt) => {
+    navigator.clipboard?.writeText(txt);
+    showToast('Panoya kopyalandı!');
+  };
+
   const rawList = tab === 'published'
     ? (data?.published || [])
     : tab === 'pending'
@@ -148,6 +200,7 @@ export default function SocialStudio() {
   const ytStats = data?.analytics?.youtube || {};
   const abWinners = data?.analytics?.ab_winners || {};
   const radar = data?.analytics?.shorts_to_long_radar || [];
+  const reminders = data?.reminders || [];
   const health = data?.health || { overall: 'unknown', checks: [], overdue: [] };
   const totalYtSubs = Object.values(ytStats).reduce((acc, x) => acc + (x?.subscribers || 0), 0);
   const totalYtViews = Object.values(ytStats).reduce((acc, x) => acc + (x?.total_views || 0), 0);
@@ -478,6 +531,83 @@ export default function SocialStudio() {
                 );
               })}
             </div>
+          </div>
+
+          {/* Manuel Görevler & Telegram Hatırlatıcılar */}
+          <div className="glass-panel">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Bell size={15} style={{ color: 'var(--neon-cyan)' }} />
+                <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Hatırlatıcılar &amp; Manuel Görevler</h2>
+              </div>
+              <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                {reminders.filter((r) => !r.done).length} açık
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+              {reminders.map((r) => (
+                <div key={r.id} style={{
+                  background: 'rgba(7,11,20,0.72)', border: '1px solid var(--border-subtle)',
+                  borderRadius: '8px', padding: '10px 12px', opacity: r.done ? 0.55 : 1,
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                    <button
+                      onClick={() => toggleReminder(r)}
+                      style={{ background: 'transparent', border: 'none', color: r.done ? 'var(--neon-green)' : 'var(--text-light)', cursor: 'pointer', display: 'flex', alignItems: 'flex-start', gap: '8px', textAlign: 'left', padding: 0, fontSize: '13px', fontWeight: 600 }}
+                    >
+                      {r.done ? <CheckSquare size={16} /> : <Square size={16} />}
+                      <span style={{ textDecoration: r.done ? 'line-through' : 'none' }}>{r.title}</span>
+                    </button>
+                    <button onClick={() => deleteReminder(r.id)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                  {r.remind_at && (
+                    <div className="font-mono" style={{ fontSize: '11px', color: 'var(--neon-yellow)', marginTop: '4px', marginLeft: '24px' }}>
+                      ⏰ {r.remind_at} UTC+3 {r.notified ? '· Telegram gönderildi' : '· @d8el_bot hatırlatacak'}
+                    </div>
+                  )}
+                  {r.copy_text && (
+                    <div style={{ marginTop: '6px', marginLeft: '24px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <pre className="font-mono" style={{ margin: 0, fontSize: '11px', color: '#cbd5e1', whiteSpace: 'pre-wrap', background: 'rgba(0,0,0,0.35)', padding: '8px', borderRadius: '6px' }}>
+                        {r.copy_text}
+                      </pre>
+                      <button onClick={() => copyText(r.copy_text)} style={{ ...btnSec, alignSelf: 'flex-start', padding: '4px 8px', fontSize: '11px' }}>
+                        <Copy size={12} /> Metni Kopyala
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <form onSubmit={addReminder} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <input
+                value={remTitle}
+                onChange={(e) => setRemTitle(e.target.value)}
+                placeholder="Yeni hatırlatıcı başlığı..."
+                style={{ background: 'rgba(7,11,20,0.8)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '7px 10px', color: '#fff', fontSize: '12px' }}
+              />
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  value={remAt}
+                  onChange={(e) => setRemAt(e.target.value)}
+                  placeholder="2026-12-09 18:00"
+                  className="font-mono"
+                  style={{ flex: 1, background: 'rgba(7,11,20,0.8)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '6px 8px', color: '#fff', fontSize: '11px' }}
+                />
+                <button type="submit" style={{ ...btnPrimary, padding: '6px 12px', fontSize: '12px' }}>
+                  <Plus size={13} /> Ekle
+                </button>
+              </div>
+              <input
+                value={remNote}
+                onChange={(e) => setRemNote(e.target.value)}
+                placeholder="Kopyalanacak not / link (opsiyonel)"
+                style={{ background: 'rgba(7,11,20,0.8)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '6px 8px', color: '#cbd5e1', fontSize: '11px' }}
+              />
+            </form>
           </div>
 
           {/* Shorts -> Uzun Belgesel Dönüşüm Radarı (AGENTS.md Kural 9) */}

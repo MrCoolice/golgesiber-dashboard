@@ -13,6 +13,45 @@ const DATA_DIR = path.join(SERVER_DIR, 'data');
 const AUTOPILOT_DIR = path.join(SERVER_DIR, 'autopilot');
 const LOG_FILE = path.join(AUTOPILOT_DIR, 'logs', 'autopilot.log');
 
+const REMINDERS_FILE = path.join(DATA_DIR, 'social-reminders.json');
+
+const DEFAULT_REMINDERS = [
+  {
+    id: 'rem-dalaman-ig-bio',
+    title: '@dalamanairportsuites Instagram Profil Adı & Bio SEO',
+    remind_at: '2026-12-08 18:00',
+    copy_text: "Ad: Dalaman Airport Suites | Havalimanı 5 Dk\n\nBio:\n✈️ Dalaman Havalimanı'na 5 Dk · 7/24 Self Check-in (Keybox)\n🏡 Göcek 15 dk · Sarsala 18 dk · Sarıgerme 20 dk\n💬 Komisyonsuz direkt rezervasyon 👇\n\nLink: https://dalamanairportsuites.com",
+    done: false,
+    notified: false,
+  },
+  {
+    id: 'rem-yt-related-videos',
+    title: 'YouTube Studio İlişkili Video Köprüleri (4 Tık)',
+    remind_at: '2026-12-11 18:00',
+    copy_text: '@golgesiber: 3rLLSy9iF9w -> NotPetya Belgeseli (s2GhFPqRf3k)\n@gecelore: OiSOxYypz14, bVxbLcP0UUA, oU9E6UcXlLY -> EP04 Kirke Belgeseli (RVr573_05f8)',
+    done: false,
+    notified: false,
+  },
+];
+
+const readReminders = () => {
+  if (!fs.existsSync(REMINDERS_FILE)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(REMINDERS_FILE, JSON.stringify(DEFAULT_REMINDERS, null, 2));
+    return DEFAULT_REMINDERS;
+  }
+  try {
+    return JSON.parse(fs.readFileSync(REMINDERS_FILE, 'utf8'));
+  } catch {
+    return DEFAULT_REMINDERS;
+  }
+};
+
+const writeReminders = (list) => {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(REMINDERS_FILE, JSON.stringify(list, null, 2));
+};
+
 const SAFE_SEG = /^[a-zA-Z0-9._-]+$/;
 let overviewCache = { ts: 0, data: null };
 const CACHE_TTL_MS = 45000;
@@ -173,6 +212,8 @@ export function createSocialStudioRouter(authenticateToken) {
         ? JSON.parse(fs.readFileSync(weeklyFile, 'utf8'))
         : null;
 
+      const reminders = readReminders();
+
       let logs = [];
       if (fs.existsSync(LOG_FILE)) {
         logs = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/).filter(Boolean).slice(-50);
@@ -192,6 +233,7 @@ export function createSocialStudioRouter(authenticateToken) {
         analytics,
         health,
         weekly_briefing,
+        reminders,
         logs,
       };
       overviewCache = { ts: Date.now(), data: payload };
@@ -311,6 +353,45 @@ export function createSocialStudioRouter(authenticateToken) {
       console.error('Social Media Stream Error:', error);
       res.status(500).json({ error: 'Medya akışı başarısız.' });
     }
+  });
+
+  // Reminders CRUD (Manual Tasks + Proxmox LXC Telegram @d8el_bot Alerts)
+  router.post('/reminders', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin yetkisi gerekir.' });
+    const { title, remind_at = '', copy_text = '' } = req.body || {};
+    if (!title || typeof title !== 'string') return res.status(400).json({ error: 'Başlık zorunlu.' });
+    const list = readReminders();
+    const item = {
+      id: `rem-${Date.now()}`,
+      title: title.trim().slice(0, 140),
+      remind_at: String(remind_at || '').trim(),
+      copy_text: String(copy_text || '').trim().slice(0, 1200),
+      done: false,
+      notified: false,
+    };
+    list.unshift(item);
+    writeReminders(list);
+    overviewCache.ts = 0;
+    res.json({ success: true, item, reminders: list });
+  });
+
+  router.patch('/reminders/:id', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin yetkisi gerekir.' });
+    const list = readReminders();
+    const target = list.find((x) => x.id === req.params.id);
+    if (!target) return res.status(404).json({ error: 'Hatırlatıcı bulunamadı.' });
+    if (typeof req.body?.done === 'boolean') target.done = req.body.done;
+    writeReminders(list);
+    overviewCache.ts = 0;
+    res.json({ success: true, item: target, reminders: list });
+  });
+
+  router.delete('/reminders/:id', authenticateToken, (req, res) => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin yetkisi gerekir.' });
+    const list = readReminders().filter((x) => x.id !== req.params.id);
+    writeReminders(list);
+    overviewCache.ts = 0;
+    res.json({ success: true, reminders: list });
   });
 
   return router;
