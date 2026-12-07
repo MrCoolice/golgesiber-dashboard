@@ -1083,6 +1083,18 @@ def run_dispatch(cfg: dict, force_folder: str | None = None) -> int:
             continue
         platform = str(post.get("platform", "")).lower()
         if "instagram" not in platform and "reels" not in platform:
+            # Auto-archive YouTube-only packages 2 hours after their scheduled publish_at
+            if not force_folder and "youtube" in platform:
+                try:
+                    yt_dt = dt.datetime.strptime(post["publish_at"], "%Y-%m-%d %H:%M")
+                    if (now - yt_dt).total_seconds() >= 7200:
+                        post["status"] = "published"
+                        post["archived_at_auto"] = now.strftime("%Y-%m-%d %H:%M:%S")
+                        webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
+                        webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
+                        log(f"Auto-archived YouTube-only package after publish: {folder}", "OK")
+                except Exception as exc:
+                    log(f"YT auto-archive warn ({folder}): {exc}", "WARN")
             continue
 
         if not force_folder:
