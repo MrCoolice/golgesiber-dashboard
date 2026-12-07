@@ -14,6 +14,8 @@ const AUTOPILOT_DIR = path.join(SERVER_DIR, 'autopilot');
 const LOG_FILE = path.join(AUTOPILOT_DIR, 'logs', 'autopilot.log');
 
 const SAFE_SEG = /^[a-zA-Z0-9._-]+$/;
+let overviewCache = { ts: 0, data: null };
+const CACHE_TTL_MS = 45000;
 
 const parseEnvFile = (filePath) => {
   const out = {};
@@ -55,6 +57,7 @@ const listWebdavFolders = async (nc, relBase) => {
   if (!nc.url || !nc.user || !nc.pass) return [];
   const res = await fetch(`${webdavUrl(nc, relBase)}/`, {
     method: 'PROPFIND',
+    signal: AbortSignal.timeout(8000),
     headers: {
       Authorization: ncAuthHeader(nc),
       Depth: '1',
@@ -62,7 +65,7 @@ const listWebdavFolders = async (nc, relBase) => {
     },
     body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
   });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(`WebDAV PROPFIND ${relBase} HTTP ${res.status}`);
   const xml = await res.text();
   const blocks = xml.split(/<d:response>/i).slice(1);
   const folders = [];
@@ -82,6 +85,7 @@ const listWebdavFolders = async (nc, relBase) => {
 const readWebdavJson = async (nc, relPath) => {
   try {
     const res = await fetch(webdavUrl(nc, relPath), {
+      signal: AbortSignal.timeout(6000),
       headers: { Authorization: ncAuthHeader(nc) },
     });
     if (!res.ok) return null;
@@ -114,33 +118,44 @@ const deleteWebdavPath = async (nc, relPath) => {
 export function createSocialStudioRouter(authenticateToken) {
   const router = express.Router();
 
-  // GET /api/social/overview — Queue, Archive, Analytics, Live Logs
+  // GET /api/social/overview — Queue, Archive, Analytics, Live Logs (with 45s cache & graceful timeout)
   router.get('/overview', authenticateToken, async (req, res) => {
     try {
+      const force = req.query.force === '1';
+      if (!force && overviewCache.data && Date.now() - overviewCache.ts < CACHE_TTL_MS) {
+        return res.json(overviewCache.data);
+      }
+
       const nc = getNcConfig();
       const configured = Boolean(nc.url && nc.user && nc.pass);
 
       let queued = [];
       let published = [];
+      let webdav_error = null;
 
       if (configured) {
-        const qFolders = await listWebdavFolders(nc, '_YAYIN_KUYRUGU');
-        const qItems = await Promise.all(
-          qFolders.map(async (folder) => {
-            const post = await readWebdavJson(nc, `_YAYIN_KUYRUGU/${folder}/post.json`);
-            return post ? { ...post, folder, scope: 'queue' } : null;
-          })
-        );
-        queued = qItems.filter(Boolean).sort((a, b) => (a.publish_at || '').localeCompare(b.publish_at || ''));
+        try {
+          const qFolders = await listWebdavFolders(nc, '_YAYIN_KUYRUGU');
+          const qItems = await Promise.all(
+            qFolders.map(async (folder) => {
+              const post = await readWebdavJson(nc, `_YAYIN_KUYRUGU/${folder}/post.json`);
+              return post ? { ...post, folder, scope: 'queue' } : null;
+            })
+          );
+          queued = qItems.filter(Boolean).sort((a, b) => (a.publish_at || '').localeCompare(b.publish_at || ''));
 
-        const aFolders = (await listWebdavFolders(nc, '_YAYIN_KUYRUGU/_YAYINLANDI')).slice(-20).reverse();
-        const aItems = await Promise.all(
-          aFolders.map(async (folder) => {
-            const post = await readWebdavJson(nc, `_YAYIN_KUYRUGU/_YAYINLANDI/${folder}/post.json`);
-            return post ? { ...post, folder, scope: 'archive' } : null;
-          })
-        );
-        published = aItems.filter(Boolean);
+          const aFolders = (await listWebdavFolders(nc, '_YAYIN_KUYRUGU/_YAYINLANDI')).slice(-12).reverse();
+          const aItems = await Promise.all(
+            aFolders.map(async (folder) => {
+              const post = await readWebdavJson(nc, `_YAYIN_KUYRUGU/_YAYINLANDI/${folder}/post.json`);
+              return post ? { ...post, folder, scope: 'archive' } : null;
+            })
+          );
+          published = aItems.filter(Boolean);
+        } catch (wdErr) {
+          webdav_error = wdErr.message;
+          console.error('WebDAV scan warning:', wdErr.message);
+        }
       }
 
       const analyticsFile = path.join(DATA_DIR, 'social-analytics.json');
@@ -153,8 +168,9 @@ export function createSocialStudioRouter(authenticateToken) {
         logs = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/).filter(Boolean).slice(-50);
       }
 
-      res.json({
+      const payload = {
         configured,
+        webdav_error,
         autopilot_mode: process.platform === 'linux' ? 'proxmox-lxc-systemd' : 'local-dev',
         counts: {
           pending_approval: queued.filter((x) => x.status === 'pending_approval').length,
@@ -165,7 +181,9 @@ export function createSocialStudioRouter(authenticateToken) {
         published,
         analytics,
         logs,
-      });
+      };
+      overviewCache = { ts: Date.now(), data: payload };
+      res.json(payload);
     } catch (error) {
       console.error('Social Overview Error:', error);
       res.status(500).json({ error: 'Sosyal Stüdyo verileri yüklenemedi.' });
