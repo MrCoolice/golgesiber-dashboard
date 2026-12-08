@@ -530,6 +530,29 @@ def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: d
             shares.append(sid_c)
             params["cover_url"] = cov_url
 
+        raw_tags = post.get("user_tags") or []
+        if raw_tags:
+            formatted_tags = []
+            for item in raw_tags:
+                if isinstance(item, dict) and item.get("username"):
+                    uname = str(item["username"]).strip().lstrip("@")
+                    if uname:
+                        formatted_tags.append({
+                            "username": uname,
+                            "x": float(item.get("x", 0.5)),
+                            "y": float(item.get("y", 0.5)),
+                        })
+                elif isinstance(item, str) and item.strip():
+                    formatted_tags.append({"username": item.strip().lstrip("@")})
+            if formatted_tags:
+                params["user_tags"] = json.dumps(formatted_tags)
+
+        raw_collabs = post.get("collaborators") or []
+        if raw_collabs:
+            clean_collabs = [str(u).strip().lstrip("@") for u in raw_collabs if str(u).strip()]
+            if clean_collabs:
+                params["collaborators"] = json.dumps(clean_collabs[:3])
+
         log(f"IG REELS container creating for @{ch} ({folder})...")
         c_res = graph_post(f"{acc['ig_id']}/media", params)
         cid = c_res["id"]
