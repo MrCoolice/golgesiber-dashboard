@@ -49,6 +49,11 @@ TG_STATE_FILE = DATA_DIR / "tg-state.json"
 WEEKLY_FILE = DATA_DIR / "weekly-briefing.json"
 OUTLIER_FILE = DATA_DIR / "outlier-radar.json"
 REMINDERS_FILE = DATA_DIR / "social-reminders.json"
+STORY_STATE_FILE = DATA_DIR / "story-cooldown.json"
+
+STORY_ENABLED_CHANNELS = {"dalamanairportsuites", "gecelore"}
+STORY_DELAY_MINUTES = 25
+STORY_COOLDOWN_HOURS = 6
 
 
 def log(msg: str, level: str = "INFO") -> None:
@@ -501,13 +506,108 @@ def wait_container(container_id: str, token: str, max_tries: int = 45) -> bool:
     return False
 
 
+def _load_story_state() -> dict:
+    if not STORY_STATE_FILE.exists():
+        return {}
+    try:
+        return json.loads(STORY_STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def can_publish_story(ch: str, now: dt.datetime, force: bool = False) -> tuple[bool, str]:
+    if force:
+        return True, "forced"
+    if ch == "gecelore" and not (now.hour >= 21 or now.hour < 1):
+        return False, "gecelore daytime guard (only 21:00-00:59)"
+    state = _load_story_state()
+    last_ts = state.get(ch)
+    if last_ts:
+        try:
+            last_dt = dt.datetime.strptime(last_ts, "%Y-%m-%d %H:%M:%S")
+            elapsed_h = (now - last_dt).total_seconds() / 3600.0
+            if elapsed_h < STORY_COOLDOWN_HOURS:
+                return False, f"cooldown active ({elapsed_h:.1f}h < {STORY_COOLDOWN_HOURS}h)"
+        except Exception:
+            pass
+    return True, "ok"
+
+
+def record_story_published(ch: str, now: dt.datetime) -> None:
+    state = _load_story_state()
+    state[ch] = now.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        STORY_STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:
+        log(f"Story state save warn: {exc}", "WARN")
+
+
+def publish_instagram_story(
+    cfg: dict,
+    folder: str,
+    post: dict,
+    ig_accounts: dict,
+    media_name: str,
+    archive_after: bool = True,
+) -> dict:
+    ch = str(post.get("channel", "")).lower().lstrip("@")
+    acc = ig_accounts.get(ch)
+    if not acc:
+        raise RuntimeError(f"IG account token not found for @{ch}")
+
+    shares = []
+    try:
+        sid_s, s_url = ocs_create_temp_share(cfg, f"{QUEUE_REMOTE}/{folder}/{media_name}")
+        shares.append(sid_s)
+        is_image = media_name.lower().endswith((".jpg", ".jpeg", ".png"))
+        params = {
+            "media_type": "STORIES",
+            "image_url" if is_image else "video_url": s_url,
+            "access_token": acc["token"],
+        }
+        log(f"IG STORIES container creating for @{ch} ({folder}/{media_name})...")
+        sc = graph_post(f"{acc['ig_id']}/media", params)
+        if not wait_container(sc["id"], acc["token"]):
+            raise RuntimeError(f"Meta Story transcode failed for container {sc['id']}")
+        pub = graph_post(f"{acc['ig_id']}/media_publish", {"creation_id": sc["id"], "access_token": acc["token"]})
+        story_id = pub.get("id", "")
+        now = dt.datetime.now()
+        record_story_published(ch, now)
+
+        post["story_published"] = True
+        post["ig_story_media_id"] = story_id
+        post["story_published_at_actual"] = now.strftime("%Y-%m-%d %H:%M:%S")
+        if archive_after:
+            post["status"] = "published"
+        webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
+        if archive_after:
+            webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
+
+        tg_notify(
+            cfg,
+            f"✨ <b>Instagram Story Otomatik Yayınlandı (Proxmox LXC)!</b>\n"
+            f"📸 Hesap: @{ch}\n🎬 Paket: <code>{folder}</code>\n"
+            f"📎 Dosya: <code>{media_name}</code>"
+        )
+        log(f"STORY PUBLISHED OK @{ch} ({folder}/{media_name}) id={story_id}", "OK")
+        return {"ok": True, "story_id": story_id}
+    finally:
+        for sid in shares:
+            ocs_delete_share(cfg, sid)
+
+
 def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: dict, with_story: bool = True) -> dict:
     ch = str(post.get("channel", "")).lower().lstrip("@")
     acc = ig_accounts.get(ch)
     if not acc:
         raise RuntimeError(f"IG account token not found for @{ch}")
 
+    platform = str(post.get("platform", "")).lower()
     files = post.get("files") or {}
+    if platform == "instagram_story":
+        media_name = files.get("story") or files.get("video") or (files.get("covers")[0] if files.get("covers") else "story_teaser.mp4")
+        return publish_instagram_story(cfg, folder, post, ig_accounts, media_name, archive_after=True)
+
     vid_name = files.get("video") or "video.mp4"
     covers = files.get("covers") or []
     cover_name = covers[0] if covers else None
@@ -563,38 +663,38 @@ def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: d
         media_id = pub["id"]
         perma = graph_get(media_id, {"fields": "permalink", "access_token": acc["token"]}).get("permalink", "")
 
-        story_ok = False
-        if story_name:
-            try:
-                sid_s, s_url = ocs_create_temp_share(cfg, f"{QUEUE_REMOTE}/{folder}/{story_name}")
-                shares.append(sid_s)
-                sc = graph_post(f"{acc['ig_id']}/media", {
-                    "media_type": "STORIES",
-                    "video_url": s_url,
-                    "access_token": acc["token"],
-                })
-                if wait_container(sc["id"], acc["token"]):
-                    graph_post(f"{acc['ig_id']}/media_publish", {"creation_id": sc["id"], "access_token": acc["token"]})
-                    story_ok = True
-            except Exception as exc:
-                log(f"Story publish warning ({folder}): {exc}", "WARN")
+        now_ts = dt.datetime.now()
+        allow_delayed_story = bool(story_name) and (ch in STORY_ENABLED_CHANNELS or bool(post.get("force_story")))
+        story_scheduled_at = None
 
-        post["status"] = "published"
+        post["ig_published"] = True
         post["ig_media_id"] = media_id
         post["ig_permalink"] = perma
-        post["published_at_actual"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
-        webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
+        post["published_at_actual"] = now_ts.strftime("%Y-%m-%d %H:%M:%S")
 
+        if allow_delayed_story:
+            delay_min = int(post.get("story_delay_minutes", STORY_DELAY_MINUTES))
+            story_scheduled_at = post.get("story_publish_at") or (
+                now_ts + dt.timedelta(minutes=delay_min)
+            ).strftime("%Y-%m-%d %H:%M")
+            post["story_publish_at"] = story_scheduled_at
+            post["status"] = "story_pending"
+            webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
+        else:
+            post["status"] = "published"
+            webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
+            webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
+
+        story_label = f"Planlandı ({story_scheduled_at})" if story_scheduled_at else "Kapalı"
         tg_notify(
             cfg,
             f"✅ <b>Instagram Reels Otomatik Yayınlandı (Proxmox LXC)!</b>\n"
             f"📸 Hesap: @{ch}\n🎬 Paket: <code>{folder}</code>\n"
-            f"🖼️ Kapak: {'Evet' if cover_name else 'Hayır'} | ✨ Story: {'Evet' if story_ok else 'Hayır'}\n"
+            f"🖼️ Kapak: {'Evet' if cover_name else 'Hayır'} | ✨ Story: {story_label}\n"
             f"🔗 {perma}"
         )
-        log(f"PUBLISHED OK @{ch} -> {perma}", "OK")
-        return {"ok": True, "media_id": media_id, "permalink": perma, "story_ok": story_ok}
+        log(f"PUBLISHED OK @{ch} -> {perma} (story={story_label})", "OK")
+        return {"ok": True, "media_id": media_id, "permalink": perma, "story_scheduled_at": story_scheduled_at}
     finally:
         for sid in shares:
             ocs_delete_share(cfg, sid)
@@ -1102,9 +1202,44 @@ def run_dispatch(cfg: dict, force_folder: str | None = None) -> int:
         if not post:
             continue
         status = post.get("status", "queued")
-        if not force_folder and status not in ("queued", "approved"):
+        if not force_folder and status not in ("queued", "approved", "story_pending"):
             continue
         platform = str(post.get("platform", "")).lower()
+        ch = str(post.get("channel", "")).lower().lstrip("@")
+
+        # Handle delayed Story teasers after Reels already published (+25m anti-flood wave)
+        if status == "story_pending":
+            story_name = (post.get("files") or {}).get("story")
+            if not story_name or post.get("story_published"):
+                post["status"] = "published"
+                webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
+                webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
+                continue
+            try:
+                story_dt = dt.datetime.strptime(post.get("story_publish_at", ""), "%Y-%m-%d %H:%M")
+            except Exception:
+                story_dt = now
+            if not force_folder and story_dt > now:
+                continue
+            allowed, reason = can_publish_story(ch, now, force=bool(force_folder))
+            if not allowed:
+                if (now - story_dt).total_seconds() > 43200:
+                    post["status"] = "published"
+                    post["story_skipped_reason"] = reason
+                    webdav_put_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json", post)
+                    webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
+                    log(f"Archived stale pending Story ({folder}): {reason}", "WARN")
+                else:
+                    log(f"Delayed Story deferred ({folder}): {reason}", "INFO")
+                continue
+            try:
+                publish_instagram_story(cfg, folder, post, ig_accounts, story_name, archive_after=True)
+                published += 1
+            except Exception as exc:
+                log(f"Delayed Story ERROR ({folder}): {exc}", "ERROR")
+                tg_notify(cfg, f"⚠️ <b>Gecikmeli Story Hatası (LXC)</b>\nPaket: <code>{folder}</code>\nHata: {exc}")
+            continue
+
         if "instagram" not in platform and "reels" not in platform:
             # Auto-archive YouTube-only packages 2 hours after their scheduled publish_at
             if not force_folder and "youtube" in platform:
@@ -1127,6 +1262,11 @@ def run_dispatch(cfg: dict, force_folder: str | None = None) -> int:
                 continue
             if pub_dt > now:
                 continue
+            if platform == "instagram_story":
+                allowed, reason = can_publish_story(ch, now, force=False)
+                if not allowed:
+                    log(f"Standalone Story deferred ({folder}): {reason}", "INFO")
+                    continue
 
         try:
             publish_instagram_package(cfg, folder, post, ig_accounts, with_story=True)
