@@ -420,14 +420,57 @@ export default function SocialStudio() {
                           </span>
                           <span className="font-mono" style={{
                             fontSize: '11px', padding: '2px 8px', borderRadius: '999px',
-                            background: item.status === 'published' ? 'rgba(16,185,129,0.15)' : item.status === 'paused' ? 'rgba(244,63,94,0.15)' : 'rgba(245,158,11,0.15)',
-                            color: item.status === 'published' ? 'var(--neon-green)' : item.status === 'paused' ? 'var(--neon-red)' : 'var(--neon-yellow)',
+                            background: item.status === 'published' ? 'rgba(16,185,129,0.15)' : item.status === 'story_pending' ? 'rgba(168,85,247,0.18)' : item.status === 'paused' ? 'rgba(244,63,94,0.15)' : 'rgba(245,158,11,0.15)',
+                            color: item.status === 'published' ? 'var(--neon-green)' : item.status === 'story_pending' ? '#c084fc' : item.status === 'paused' ? 'var(--neon-red)' : 'var(--neon-yellow)',
                           }}>
-                            {item.status || 'queued'}
+                            {item.status === 'story_pending' ? 'story bekleniyor' : (item.status || 'queued')}
                           </span>
                           <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                             <Clock size={12} /> {item.publish_at} UTC+3
                           </span>
+                          {(() => {
+                            const ch = String(item.channel || '').toLowerCase().replace(/^@/, '');
+                            const plat = String(item.platform || '').toLowerCase();
+                            const hasStory = Boolean(item.files?.story);
+                            const storyEnabled = ch === 'dalamanairportsuites' || ch === 'gecelore' || Boolean(item.force_story);
+                            if (!hasStory && plat !== 'instagram_story') return null;
+                            if (!storyEnabled && plat !== 'instagram_story') return null;
+                            let storyTime = item.story_publish_at || '';
+                            if (!storyTime && item.publish_at && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(item.publish_at)) {
+                              const [dPart, tPart] = item.publish_at.split(' ');
+                              const [hh, mm] = tPart.split(':').map(Number);
+                              const total = hh * 60 + mm + Number(item.story_delay_minutes || 25);
+                              const nh = String(Math.floor(total / 60) % 24).padStart(2, '0');
+                              const nm = String(total % 60).padStart(2, '0');
+                              storyTime = `${dPart} ${nh}:${nm}`;
+                            }
+                            const label = item.story_published
+                              ? '✨ Story Yayında'
+                              : plat === 'instagram_story'
+                              ? `✨ Bağımsız Story (${item.publish_at})`
+                              : item.status === 'story_pending'
+                              ? `⏳ Story Bekliyor (${storyTime.split(' ')[1] || storyTime})`
+                              : `✨ Oto-Story: ${storyTime.split(' ')[1] || '+25dk'} (+25dk)`;
+                            return (
+                              <span className="font-mono" style={{
+                                fontSize: '11px', padding: '2px 8px', borderRadius: '999px',
+                                background: item.story_published ? 'rgba(16,185,129,0.15)' : 'rgba(168,85,247,0.16)',
+                                color: item.story_published ? 'var(--neon-green)' : '#d8b4fe',
+                                border: '1px solid rgba(168,85,247,0.35)',
+                              }}>
+                                {label}
+                              </span>
+                            );
+                          })()}
+                          {String(item.platform || '').toLowerCase().includes('youtube') && (
+                            <span className="font-mono" style={{
+                              fontSize: '11px', padding: '2px 7px', borderRadius: '999px',
+                              background: item.already_scheduled_on_yt ? 'rgba(16,185,129,0.12)' : 'rgba(244,63,94,0.14)',
+                              color: item.already_scheduled_on_yt ? 'var(--neon-green)' : 'var(--neon-red)',
+                            }}>
+                              {item.already_scheduled_on_yt ? 'YT: Zamanlı' : 'YT: Eksik'}
+                            </span>
+                          )}
                         </div>
                         <div style={{ fontWeight: 600, fontSize: '15px', marginTop: '6px', color: 'var(--text-light)' }}>
                           {item.title || item.folder}
