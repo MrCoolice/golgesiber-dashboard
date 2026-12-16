@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   Clapperboard, RefreshCw, Play, Download, Trash2, CheckCircle2,
   PauseCircle, Send, Radio, Terminal, ExternalLink, X, Clock,
-  Trophy, Flame, ShieldCheck, AlertTriangle, Tv, FileBarChart2, Bell, Copy, Plus, CheckSquare, Square
+  Trophy, Flame, ShieldCheck, AlertTriangle, Tv, FileBarChart2, Bell, Copy, Plus, CheckSquare, Square,
+  Calendar, CalendarDays, List, ChevronLeft, ChevronRight
 } from 'lucide-react';
 
 const getApiBase = () => {
@@ -24,11 +25,37 @@ const CHANNEL_COLORS = {
   dalamanairportsuites: '#f59e0b',
 };
 
+const TR_DAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+const TR_MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+
+const getFormatMeta = (item) => {
+  const plat = String(item.platform || item.format || '').toLowerCase();
+  const folder = String(item.folder || '').toLowerCase();
+  if (plat.includes('carousel')) return { tag: 'Carousel + FB', icon: '🗂️', color: '#fbbf24' };
+  if (plat.includes('story') && !plat.includes('reels')) return { tag: 'IG Story', icon: '✨', color: '#c084fc' };
+  if (folder.includes('yt-uzun') || plat === 'youtube' || plat.includes('long')) return { tag: 'YT Uzun 16:9', icon: '▶', color: '#f43f5e' };
+  if (plat.includes('youtube') || folder.includes('yt-short')) return { tag: 'YT + IG + FB', icon: '⚡', color: '#38bdf8' };
+  return { tag: 'IG Reels + FB', icon: '📸', color: '#f472b6' };
+};
+
+const parseDateKey = (pubStr) => {
+  const m = String(pubStr || '').match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+};
+
+const parseTimeStr = (pubStr) => {
+  const m = String(pubStr || '').match(/(\d{2}:\d{2})/);
+  return m ? m[1] : '';
+};
+
 export default function SocialStudio() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('queued');
   const [channelFilter, setChannelFilter] = useState('all');
+  const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'week' | 'list'
+  const [calDate, setCalDate] = useState(() => new Date());
+  const [selectedItem, setSelectedItem] = useState(null);
   const [previewItem, setPreviewItem] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [toast, setToast] = useState('');
@@ -368,23 +395,53 @@ export default function SocialStudio() {
             </div>
           </div>
 
-          {/* Channel Filter Pills */}
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {['all', 'golgesiber', 'gecelore', 'dalamanairportsuites'].map((ch) => (
-              <button
-                key={ch}
-                onClick={() => setChannelFilter(ch)}
-                className="font-mono"
-                style={{
-                  padding: '4px 10px', borderRadius: '999px', fontSize: '11px', cursor: 'pointer',
-                  background: channelFilter === ch ? 'rgba(255,255,255,0.12)' : 'transparent',
-                  color: channelFilter === ch ? '#fff' : 'var(--text-muted)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                {ch === 'all' ? 'Tüm Kanallar' : `@${ch}`}
-              </button>
-            ))}
+          {/* Channel Filter Pills + View Switcher */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {['all', 'golgesiber', 'gecelore', 'dalamanairportsuites'].map((ch) => {
+                const dotColor = CHANNEL_COLORS[ch];
+                return (
+                  <button
+                    key={ch}
+                    onClick={() => setChannelFilter(ch)}
+                    className="font-mono"
+                    style={{
+                      padding: '5px 11px', borderRadius: '999px', fontSize: '11px', cursor: 'pointer',
+                      display: 'inline-flex', alignItems: 'center', gap: '6px',
+                      background: channelFilter === ch ? 'rgba(255,255,255,0.14)' : 'transparent',
+                      color: channelFilter === ch ? '#fff' : 'var(--text-muted)',
+                      border: `1px solid ${channelFilter === ch ? (dotColor || 'rgba(255,255,255,0.35)') : 'var(--border-subtle)'}`,
+                    }}
+                  >
+                    {dotColor && <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: dotColor }} />}
+                    {ch === 'all' ? 'Tüm Kanallar' : `@${ch}`}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', gap: '4px', background: 'rgba(7, 11, 20, 0.7)', padding: '3px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+              {[
+                { id: 'calendar', label: 'Takvim', Icon: Calendar },
+                { id: 'week', label: '7 Gün', Icon: CalendarDays },
+                { id: 'list', label: 'Liste', Icon: List },
+              ].map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => setViewMode(id)}
+                  className="font-mono"
+                  style={{
+                    padding: '5px 10px', borderRadius: '6px', fontSize: '11px', cursor: 'pointer',
+                    display: 'inline-flex', alignItems: 'center', gap: '5px', border: 'none',
+                    background: viewMode === id ? 'rgba(0, 229, 200, 0.2)' : 'transparent',
+                    color: viewMode === id ? 'var(--neon-cyan)' : 'var(--text-muted)',
+                    fontWeight: viewMode === id ? 700 : 400,
+                  }}
+                >
+                  <Icon size={13} /> {label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {loading ? (
@@ -395,6 +452,150 @@ export default function SocialStudio() {
             <div style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '14px' }}>
               Bu sekmede paket bulunmuyor.
             </div>
+          ) : (viewMode === 'calendar' || viewMode === 'week') ? (
+            (() => {
+              const byDate = {};
+              items.forEach((it) => {
+                const k = parseDateKey(it.publish_at);
+                if (!k) return;
+                if (!byDate[k]) byDate[k] = [];
+                byDate[k].push(it);
+              });
+              Object.values(byDate).forEach((arr) => arr.sort((a, b) => String(a.publish_at).localeCompare(String(b.publish_at))));
+
+              const today = new Date();
+              const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+              let cells = [];
+              let headerLabel = '';
+              if (viewMode === 'week') {
+                const start = new Date(calDate);
+                const dow = (start.getDay() + 6) % 7;
+                start.setDate(start.getDate() - dow);
+                const end = new Date(start);
+                end.setDate(start.getDate() + 6);
+                headerLabel = `${start.getDate()} ${TR_MONTHS[start.getMonth()]} – ${end.getDate()} ${TR_MONTHS[end.getMonth()]} ${end.getFullYear()}`;
+                for (let i = 0; i < 7; i++) {
+                  const d = new Date(start);
+                  d.setDate(start.getDate() + i);
+                  const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                  cells.push({ date: d, key, inMonth: true });
+                }
+              } else {
+                const y = calDate.getFullYear();
+                const m = calDate.getMonth();
+                headerLabel = `${TR_MONTHS[m]} ${y}`;
+                const first = new Date(y, m, 1);
+                const startOffset = (first.getDay() + 6) % 7;
+                const daysInMonth = new Date(y, m + 1, 0).getDate();
+                const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+                for (let i = 0; i < totalCells; i++) {
+                  const d = new Date(y, m, 1 - startOffset + i);
+                  const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                  cells.push({ date: d, key, inMonth: d.getMonth() === m });
+                }
+              }
+
+              const shiftPeriod = (dir) => {
+                const next = new Date(calDate);
+                if (viewMode === 'week') next.setDate(next.getDate() + dir * 7);
+                else next.setMonth(next.getMonth() + dir);
+                setCalDate(next);
+              };
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <button onClick={() => shiftPeriod(-1)} style={{ padding: '5px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-subtle)', color: '#fff', cursor: 'pointer' }}>
+                        <ChevronLeft size={14} />
+                      </button>
+                      <span className="font-mono" style={{ fontSize: '13px', fontWeight: 700, minWidth: '150px', textAlign: 'center' }}>{headerLabel}</span>
+                      <button onClick={() => shiftPeriod(1)} style={{ padding: '5px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-subtle)', color: '#fff', cursor: 'pointer' }}>
+                        <ChevronRight size={14} />
+                      </button>
+                      <button onClick={() => setCalDate(new Date())} className="font-mono" style={{ padding: '4px 9px', borderRadius: '6px', fontSize: '11px', background: 'transparent', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                        Bugün
+                      </button>
+                    </div>
+                    <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      Karta tıkla → Önizle / Yayınla / YT Studio
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '6px' }}>
+                    {TR_DAYS.map((dn) => (
+                      <div key={dn} className="font-mono" style={{ textAlign: 'center', fontSize: '11px', color: 'var(--text-muted)', padding: '4px 0', fontWeight: 600 }}>
+                        {dn}
+                      </div>
+                    ))}
+                    {cells.map((cell) => {
+                      const dayItems = byDate[cell.key] || [];
+                      const isToday = cell.key === todayKey;
+                      return (
+                        <div
+                          key={cell.key}
+                          style={{
+                            minHeight: viewMode === 'week' ? '180px' : '110px',
+                            padding: '6px',
+                            borderRadius: '8px',
+                            background: isToday ? 'rgba(0, 229, 200, 0.08)' : cell.inMonth ? 'rgba(7, 11, 20, 0.72)' : 'rgba(7, 11, 20, 0.3)',
+                            border: `1px solid ${isToday ? 'var(--neon-cyan)' : 'var(--border-subtle)'}`,
+                            opacity: cell.inMonth ? 1 : 0.45,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '5px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span className="font-mono" style={{ fontSize: '11px', fontWeight: isToday ? 800 : 600, color: isToday ? 'var(--neon-cyan)' : 'var(--text-muted)' }}>
+                              {cell.date.getDate()}
+                            </span>
+                            {dayItems.length > 0 && (
+                              <span className="font-mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{dayItems.length}</span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            {dayItems.map((it) => {
+                              const cColor = CHANNEL_COLORS[(it.channel || '').toLowerCase()] || '#00e5c8';
+                              const fm = getFormatMeta(it);
+                              return (
+                                <button
+                                  key={it.folder}
+                                  onClick={() => setSelectedItem(it)}
+                                  title={`${it.publish_at} | @${it.channel} | ${it.title || it.folder}`}
+                                  style={{
+                                    textAlign: 'left',
+                                    padding: '4px 6px',
+                                    borderRadius: '6px',
+                                    border: '1px solid rgba(255,255,255,0.08)',
+                                    borderLeft: `3px solid ${cColor}`,
+                                    background: 'rgba(15, 23, 42, 0.9)',
+                                    color: '#f8fafc',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '2px',
+                                  }}
+                                >
+                                  <div className="font-mono" style={{ fontSize: '10px', display: 'flex', justifyContent: 'space-between', gap: '4px', color: fm.color }}>
+                                    <span>{fm.icon} {parseTimeStr(it.publish_at)}</span>
+                                    <span style={{ color: cColor }}>@{String(it.channel || '').slice(0, 6)}</span>
+                                  </div>
+                                  <div style={{ fontSize: '11px', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {it.title || it.folder}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {items.map((item) => {
@@ -743,6 +944,74 @@ export default function SocialStudio() {
           </div>
         </div>
       </div>
+
+      {/* Calendar Card Detail Modal */}
+      {selectedItem && (
+        <div
+          onClick={() => setSelectedItem(null)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 1900, background: 'rgba(4,7,14,0.82)',
+            backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel"
+            style={{ maxWidth: '540px', width: '100%', display: 'flex', flexDirection: 'column', gap: '14px', borderLeft: `4px solid ${CHANNEL_COLORS[(selectedItem.channel || '').toLowerCase()] || 'var(--neon-cyan)'}` }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+              <div>
+                <div className="font-mono" style={{ fontSize: '12px', color: CHANNEL_COLORS[(selectedItem.channel || '').toLowerCase()] || 'var(--neon-cyan)', fontWeight: 700 }}>
+                  @{selectedItem.channel} · {getFormatMeta(selectedItem).icon} {getFormatMeta(selectedItem).tag}
+                </div>
+                <div style={{ fontWeight: 700, fontSize: '16px', marginTop: '4px' }}>{selectedItem.title || selectedItem.folder}</div>
+                <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                  🕒 {selectedItem.publish_at} UTC+3 · Durum: {selectedItem.status || 'queued'}
+                  {selectedItem.playlist ? ` · 📂 ${selectedItem.playlist}` : ''}
+                </div>
+              </div>
+              <button onClick={() => setSelectedItem(null)} style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+
+            {(selectedItem.instagram_caption || selectedItem.description) && (
+              <div style={{ fontSize: '12px', color: '#cbd5e1', background: 'rgba(7,11,20,0.65)', padding: '10px 12px', borderRadius: '8px', maxHeight: '140px', overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
+                {selectedItem.instagram_caption || selectedItem.description}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <button onClick={() => { const it = selectedItem; setSelectedItem(null); openMedia(it, false); }} style={btnSec}>
+                <Play size={13} /> Önizle
+              </button>
+              <button onClick={() => openMedia(selectedItem, true)} style={btnSec}>
+                <Download size={13} /> İndir
+              </button>
+              {selectedItem.yt_video_id && (
+                <a
+                  href={`https://studio.youtube.com/video/${selectedItem.yt_video_id}/edit`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ ...btnSec, textDecoration: 'none', color: '#f43f5e', borderColor: 'rgba(244,63,94,0.4)' }}
+                >
+                  <ExternalLink size={13} /> YT Studio (İlişkili Video)
+                </a>
+              )}
+              {selectedItem.status !== 'published' && (
+                <>
+                  <button onClick={() => { runAction('pause', selectedItem); setSelectedItem(null); }} style={btnSec}>
+                    <PauseCircle size={13} /> Duraklat
+                  </button>
+                  <button onClick={() => { runAction('publish_now', selectedItem); setSelectedItem(null); }} style={btnPrimary}>
+                    <Send size={13} /> Şimdi Yayınla
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Video Preview Modal */}
       {previewItem && previewUrl && (
