@@ -477,8 +477,49 @@ def load_ig_accounts() -> dict:
         uname = str(info.get("username", "")).lower().lstrip("@")
         tok = info.get("page_access_token") or info.get("access_token")
         if uname and tok:
-            by_user[uname] = {"ig_id": ig_id, "token": tok, "username": uname}
+            by_user[uname] = {
+                "ig_id": ig_id,
+                "token": tok,
+                "username": uname,
+                "page_id": str(info.get("page_id") or ""),
+            }
     return by_user
+
+
+def resolve_platform(post: dict) -> str:
+    """Resolve platform string from platform, format, or platforms[] list."""
+    raw = post.get("platform") or post.get("format") or ""
+    if not raw:
+        plats = post.get("platforms") or []
+        if isinstance(plats, list):
+            raw = ",".join(str(p) for p in plats if p)
+        else:
+            raw = str(plats)
+    return str(raw).strip().lower()
+
+
+def publish_facebook_video_via_url(
+    page_id: str,
+    token: str,
+    video_url: str,
+    title: str = "",
+    description: str = "",
+) -> dict:
+    """Cross-post vertical/horizontal video to linked Facebook Page via /{page_id}/videos."""
+    if not page_id:
+        raise RuntimeError("Facebook page_id tanimli degil.")
+    params = {
+        "file_url": video_url,
+        "description": description,
+        "access_token": token,
+    }
+    if title:
+        params["title"] = title[:100]
+    log(f"FB Page cross-post starting for page_id={page_id}...")
+    res = graph_post(f"{page_id}/videos", params)
+    fb_id = str(res.get("id", ""))
+    log(f"FB Page PUBLISHED OK! page_id={page_id} fb_video_id={fb_id}", "OK")
+    return {"fb_id": fb_id}
 
 
 def graph_post(endpoint: str, params: dict) -> dict:
@@ -602,10 +643,12 @@ def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: d
     if not acc:
         raise RuntimeError(f"IG account token not found for @{ch}")
 
-    platform = str(post.get("platform", "")).lower()
+    platform = resolve_platform(post)
     files = post.get("files") or {}
-    if platform == "instagram_story":
-        media_name = files.get("story") or files.get("video") or (files.get("covers")[0] if files.get("covers") else "story_teaser.mp4")
+    is_story_only = "story" in platform and "reels" not in platform
+    if is_story_only:
+        covers = files.get("covers") or []
+        media_name = files.get("story") or files.get("video") or (covers[0] if covers else "video.mp4")
         return publish_instagram_story(cfg, folder, post, ig_accounts, media_name, archive_after=True)
 
     vid_name = files.get("video") or "video.mp4"
@@ -663,6 +706,18 @@ def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: d
         media_id = pub["id"]
         perma = graph_get(media_id, {"fields": "permalink", "access_token": acc["token"]}).get("permalink", "")
 
+        # Optional Facebook Page video cross-post using the same active temp share URL
+        fb_res = None
+        fb_page_id = acc.get("page_id", "")
+        if fb_page_id and post.get("crosspost_facebook", True):
+            try:
+                fb_title = str(post.get("title") or "").strip()
+                fb_res = publish_facebook_video_via_url(
+                    fb_page_id, acc["token"], vid_url, title=fb_title, description=caption
+                )
+            except Exception as fbe:
+                log(f"FB Page cross-post WARN (@{ch}, IG succeeded): {fbe}", "WARN")
+
         now_ts = dt.datetime.now()
         allow_delayed_story = bool(story_name) and (ch in STORY_ENABLED_CHANNELS or bool(post.get("force_story")))
         story_scheduled_at = None
@@ -671,6 +726,10 @@ def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: d
         post["ig_media_id"] = media_id
         post["ig_permalink"] = perma
         post["published_at_actual"] = now_ts.strftime("%Y-%m-%d %H:%M:%S")
+        if fb_res and fb_res.get("fb_id"):
+            post["fb_published"] = True
+            post["fb_media_id"] = fb_res["fb_id"]
+            post["fb_published_at"] = now_ts.strftime("%Y-%m-%d %H:%M:%S")
 
         if allow_delayed_story:
             delay_min = int(post.get("story_delay_minutes", STORY_DELAY_MINUTES))
@@ -686,15 +745,16 @@ def publish_instagram_package(cfg: dict, folder: str, post: dict, ig_accounts: d
             webdav_move(cfg, f"{QUEUE_REMOTE}/{folder}", f"{ARCHIVE_REMOTE}/{folder}")
 
         story_label = f"Planlandı ({story_scheduled_at})" if story_scheduled_at else "Kapalı"
+        fb_line = f"\n📘 Facebook: Yayınlandı (ID: <code>{fb_res['fb_id']}</code>)" if (fb_res and fb_res.get("fb_id")) else ""
         tg_notify(
             cfg,
             f"✅ <b>Instagram Reels Otomatik Yayınlandı (Proxmox LXC)!</b>\n"
             f"📸 Hesap: @{ch}\n🎬 Paket: <code>{folder}</code>\n"
-            f"🖼️ Kapak: {'Evet' if cover_name else 'Hayır'} | ✨ Story: {story_label}\n"
+            f"🖼️ Kapak: {'Evet' if cover_name else 'Hayır'} | ✨ Story: {story_label}{fb_line}\n"
             f"🔗 {perma}"
         )
-        log(f"PUBLISHED OK @{ch} -> {perma} (story={story_label})", "OK")
-        return {"ok": True, "media_id": media_id, "permalink": perma, "story_scheduled_at": story_scheduled_at}
+        log(f"PUBLISHED OK @{ch} -> {perma} (story={story_label}, fb={fb_res['fb_id'] if fb_res else 'skip'})", "OK")
+        return {"ok": True, "media_id": media_id, "permalink": perma, "story_scheduled_at": story_scheduled_at, "fb_id": fb_res["fb_id"] if fb_res else ""}
     finally:
         for sid in shares:
             ocs_delete_share(cfg, sid)
@@ -1201,10 +1261,10 @@ def run_dispatch(cfg: dict, force_folder: str | None = None) -> int:
         post = webdav_get_json(cfg, f"{QUEUE_REMOTE}/{folder}/post.json")
         if not post:
             continue
-        status = post.get("status", "queued")
-        if not force_folder and status not in ("queued", "approved", "story_pending"):
+        status = str(post.get("status", "queued")).strip().lower()
+        if not force_folder and status not in ("queued", "approved", "approved_queued", "story_pending"):
             continue
-        platform = str(post.get("platform", "")).lower()
+        platform = resolve_platform(post)
         ch = str(post.get("channel", "")).lower().lstrip("@")
 
         # Handle delayed Story teasers after Reels already published (+25m anti-flood wave)
@@ -1262,7 +1322,7 @@ def run_dispatch(cfg: dict, force_folder: str | None = None) -> int:
                 continue
             if pub_dt > now:
                 continue
-            if platform == "instagram_story":
+            if "story" in platform and "reels" not in platform:
                 allowed, reason = can_publish_story(ch, now, force=False)
                 if not allowed:
                     log(f"Standalone Story deferred ({folder}): {reason}", "INFO")
