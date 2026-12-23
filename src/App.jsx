@@ -1,6 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { Terminal, Hexagon, Settings, LogOut, Network, FileText, ShieldCheck, Clapperboard, Cpu } from 'lucide-react';
+import { Terminal, Hexagon, Settings, LogOut, Network, FileText, ShieldCheck, Clapperboard, Cpu, Briefcase } from 'lucide-react';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import SpotlightSearch from './components/SpotlightSearch';
@@ -14,6 +14,7 @@ const Admin = lazy(() => import('./pages/Admin'));
 const LiveAudit = lazy(() => import('./pages/LiveAudit'));
 const SocialStudio = lazy(() => import('./pages/SocialStudio'));
 const AntigravityVault = lazy(() => import('./pages/AntigravityVault'));
+const CareerRadar = lazy(() => import('./pages/CareerRadar'));
 
 const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
   const location = useLocation();
@@ -116,6 +117,26 @@ const Sidebar = ({ handleLogout, userRole, onOpenIpam, onOpenQuickNotes }) => {
           title="Antigravity Kara Kutu (Yedek & Kurtarma)"
         >
           <Cpu size={24} />
+        </Link>
+
+        {/* Kariyer & İş Radarı (Global + DACH + Türkiye) */}
+        <Link 
+          to="/career-radar" 
+          style={{
+            color: location.pathname === '/career-radar' ? 'var(--neon-cyan)' : 'var(--text-muted)',
+            textDecoration: 'none',
+            padding: '12px',
+            borderRadius: '12px',
+            background: location.pathname === '/career-radar' ? 'rgba(0, 229, 200, 0.12)' : 'transparent',
+            border: location.pathname === '/career-radar' ? '1px solid var(--border-cyan)' : '1px solid transparent',
+            transition: 'all 0.3s ease',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }} 
+          title="Kariyer & İş Radarı (Dünya + Türkiye)"
+        >
+          <Briefcase size={24} />
         </Link>
 
         {/* Subnet IPAM Butonu */}
@@ -302,6 +323,7 @@ const App = () => {
                 <Route path="/audit" element={<LiveAudit />} />
                 <Route path="/social-studio" element={<SocialStudio />} />
                 <Route path="/antigravity-vault" element={<AntigravityVault />} />
+                <Route path="/career-radar" element={<CareerRadar />} />
                 {auth.user.role === 'admin' && (
                   <Route path="/admin" element={<Admin />} />
                 )}

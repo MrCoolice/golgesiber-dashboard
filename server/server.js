@@ -14,6 +14,7 @@ import crypto from 'crypto';
 import fetch from 'node-fetch';
 import { createSocialStudioRouter } from './routes/socialStudio.js';
 import { createAntigravityVaultRouter } from './routes/antigravityVault.js';
+import { createCareerRadarRouter } from './routes/careerRadar.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -727,9 +728,10 @@ app.get('/api/live-audit', authenticateToken, (req, res) => {
   }
 });
 
-// --- SOSYAL STÜDYO & ANTIGRAVITY KARA KUTU ROUTES ---
+// --- SOSYAL STÜDYO, ANTIGRAVITY KARA KUTU & KARİYER RADARI ROUTES ---
 app.use('/api/social', createSocialStudioRouter(authenticateToken));
 app.use('/api/antigravity', createAntigravityVaultRouter(authenticateToken));
+app.use('/api/career', createCareerRadarRouter(authenticateToken));
 
 app.listen(3001, '0.0.0.0', () => {
   console.log('Backend API çalışıyor: http://0.0.0.0:3001');
