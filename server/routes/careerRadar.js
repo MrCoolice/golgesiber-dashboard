@@ -202,10 +202,13 @@ export function createCareerRadarRouter(authenticateToken) {
     res.json({ success: true, job: store.jobs[idx] });
   });
 
-  // DELETE /api/career/jobs/:id
+  // DELETE /api/career/jobs/:id — İlanı siler ve dismissed_ids'e ekleyerek tekrar gelmesini engeller
   router.delete('/jobs/:id', authenticateToken, (req, res) => {
     const { id } = req.params;
     const store = readStore();
+    const dismissed = new Set(store.dismissed_ids || []);
+    dismissed.add(id);
+    store.dismissed_ids = Array.from(dismissed);
     store.jobs = (store.jobs || []).filter((j) => j.id !== id);
     store.total_jobs = store.jobs.length;
     writeStore(store);

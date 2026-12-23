@@ -341,6 +341,7 @@ def load_existing() -> dict:
 def main():
     existing = load_existing()
     existing_by_id = {j["id"]: j for j in existing.get("jobs", []) if "id" in j}
+    dismissed_ids = set(existing.get("dismissed_ids", []))
 
     collected = []
     sources_checked = ["Arbeitnow (DACH/EU)", "Remotive", "RemoteOK", "WeWorkRemotely"]
@@ -358,6 +359,8 @@ def main():
     added = 0
     for job in collected:
         jid = job["id"]
+        if jid in dismissed_ids:
+            continue
         if jid in existing_by_id:
             # Kullanıcının durum, not ve ön yazı bilgilerini koru
             prev = existing_by_id[jid]
@@ -382,6 +385,7 @@ def main():
         "sources_checked": sources_checked,
         "total_jobs": len(merged),
         "new_added": added,
+        "dismissed_ids": sorted(dismissed_ids),
         "jobs": merged,
     }
 
