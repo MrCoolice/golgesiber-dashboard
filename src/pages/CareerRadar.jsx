@@ -13,6 +13,11 @@ const STATUS_META = {
   rejected: { label: 'Red', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.14)' },
 };
 
+const getApiBase = () => {
+  const { protocol, hostname } = window.location;
+  return `${protocol}//${hostname}:3001`;
+};
+
 const REGION_LABELS = {
   all: 'Tümü',
   turkey: 'Türkiye',
@@ -36,6 +41,7 @@ export default function CareerRadar() {
   const [toast, setToast] = useState('');
 
   const token = localStorage.getItem('golgeToken');
+  const apiBase = getApiBase();
 
   const showToast = (msg) => {
     setToast(msg);
@@ -44,7 +50,7 @@ export default function CareerRadar() {
 
   const fetchOverview = useCallback(async () => {
     try {
-      const res = await fetch('/api/career/overview', {
+      const res = await fetch(`${apiBase}/api/career/overview`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {
@@ -64,7 +70,7 @@ export default function CareerRadar() {
   const handleScan = async () => {
     setScanning(true);
     try {
-      const res = await fetch('/api/career/scan', {
+      const res = await fetch(`${apiBase}/api/career/scan`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -84,7 +90,7 @@ export default function CareerRadar() {
 
   const handleStatusChange = async (id, status) => {
     try {
-      const res = await fetch(`/api/career/jobs/${id}`, {
+      const res = await fetch(`${apiBase}/api/career/jobs/${id}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -102,7 +108,7 @@ export default function CareerRadar() {
 
   const handleDelete = async (id) => {
     try {
-      const res = await fetch(`/api/career/jobs/${id}`, {
+      const res = await fetch(`${apiBase}/api/career/jobs/${id}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -117,7 +123,7 @@ export default function CareerRadar() {
   const handleTailor = async (id, lang) => {
     setTailoringId(`${id}-${lang}`);
     try {
-      const res = await fetch(`/api/career/jobs/${id}/tailor`, {
+      const res = await fetch(`${apiBase}/api/career/jobs/${id}/tailor`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -140,7 +146,7 @@ export default function CareerRadar() {
     e.preventDefault();
     if (!manualJob.title || !manualJob.company) return;
     try {
-      const res = await fetch('/api/career/jobs/manual', {
+      const res = await fetch(`${apiBase}/api/career/jobs/manual`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
